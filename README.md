@@ -120,9 +120,10 @@ Pi reads it fresh for every scan:
 | Opened | marks stock opened in Grocy, consuming nothing | lavender |
 | Discard | consumes it flagged spoiled: thrown out, not used | red |
 
-Consume is the primary segment — filled in plain white, since it is what a scan
-does unless somebody says otherwise. The other two carry the colour their result
-screen uses, so a mode that changes the outcome is never a quiet one.
+Consume's chip is deliberately quiet — a tonal lift off the bar in the body
+purple — because it is what a scan does anyway. The other two carry the colour
+their result screen uses: they change the outcome, so they are meant to be
+noticed.
 
 **Inventory** sits apart from those three, in its own pill, because it books
 nothing at all: a scan looks the product up and shows what it is and how many

@@ -1694,14 +1694,15 @@ script:
           if (i < 0 || i > 3) i = 0;
 
           // One segment is filled at a time; the rest sink into the bar.
-          // Consume's fill is plain white - the primary, and what a scan does
-          // unless somebody says otherwise. Opened and Discard carry the same
-          // colors their result screens use, so a mode that changes the
-          // outcome is never a quiet one.
+          // Consume's fill is the body purple - a tonal lift off the bar and
+          // nothing more, because it is what a scan does anyway and a loud
+          // chip would be shouting the expected. Opened and Discard carry
+          // the colors their result screens use: those change the outcome,
+          // so they are meant to catch the eye from across the kitchen.
           static const uint32_t fills[] = {
-            ${color_text}, ${color_scanning}, ${color_error}};
+            ${color_bg}, ${color_scanning}, ${color_error}};
           static const uint32_t fgs[] = {
-            ${color_badge_text}, ${color_text}, ${color_text}};
+            ${color_text}, ${color_text}, ${color_text}};
           lv_obj_t* segs[] = {id(btn_mode_0), id(btn_mode_1), id(btn_mode_2)};
           lv_obj_t* labels[] = {id(lbl_mode_0), id(lbl_mode_1), id(lbl_mode_2)};
           for (int s = 0; s < 3; s++) {
