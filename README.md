@@ -233,6 +233,14 @@ every message on the `basil/capture/` topics, newest first, with retained
 ones marked — usually enough to see why a display is showing the wrong thing
 without attaching a broker client of your own.
 
+Both update themselves a couple of times a second, without reloading the
+page: a few lines of inline JavaScript poll `/state`, which answers out of
+memory and asks the page which fragments it actually shows, so the index
+isn't handed the whole log to throw away. The git panel and the service log
+are not live — they answer questions nobody asks twice a second, and each
+one costs a subprocess. With JavaScript off, everything still renders; it
+just needs a reload.
+
 It reuses the `mqtt:` section the scanner already uses, under its own client
 id (`-web`), and only ever subscribes: it publishes nothing, announces
 nothing and sets no Last Will, so it can never be mistaken for the scanner.

@@ -342,6 +342,47 @@ input[type=password] { font:inherit; padding:.6rem; border-radius:8px;
 """
 
 
+# Two seconds is a scan's worth of latency and about as often as a person
+# glances at a phone; the handler it hits does no git and no journalctl, so
+# it costs a JSON render of what is already in memory.
+POLL_MS = 2000
+
+# No framework and no build step, to keep the page's dependency list at
+# "a browser". The fragments come from the server already rendered, so
+# there is one copy of the formatting rather than one here and one in
+# Python. A failed poll is ignored on purpose: the Pi rebooting, or this
+# very service restarting itself, must leave a stale panel rather than an
+# error where the panel was - the next poll puts it right.
+POLL_JS = """
+(function () {
+  // Ask only for what this page actually shows: the index has no log, and
+  // rendering 200 messages it would throw away is the expensive part.
+  var ids = ['scanner', 'scanner_plain', 'log'].filter(function (i) {
+    return document.getElementById(i);
+  });
+  if (!ids.length) return;
+  var busy = false;
+  async function tick() {
+    if (busy || document.hidden) return;
+    busy = true;
+    try {
+      var r = await fetch('/state?ids=' + ids.join(','), {cache: 'no-store'});
+      if (r.ok) {
+        var d = await r.json();
+        for (var id in d) {
+          var el = document.getElementById(id);
+          if (el && d[id] !== null) el.innerHTML = d[id];
+        }
+      }
+    } catch (e) { /* see above */ }
+    busy = false;
+  }
+  setInterval(tick, %d);
+  document.addEventListener('visibilitychange', tick);
+})();
+""" % POLL_MS
+
+
 # The displays' logo, served from the checkout so a pull updates it here
 # too. Either copy will do - they are the same file.
 LOGO_CANDIDATES = (os.path.join(REPO, "reterminal", "basil_logo.png"),
@@ -355,7 +396,7 @@ def logo_path():
     return None
 
 
-def page(body, refresh=None):
+def page(body, refresh=None, live=False):
     # The leaf follows the wordmark, as it does on the displays' header.
     # alt is empty on purpose: the title says "Basil Capture" right beside it,
     # so a checkout without the png loses a picture, not a word.
@@ -363,11 +404,12 @@ def page(body, refresh=None):
             if logo_path() else "<h1>Basil Capture</h1>")
     meta = (f"<meta http-equiv=refresh content='{refresh}'>"
             if refresh else "")
+    script = f"<script>{POLL_JS}</script>" if live else ""
     return (f"<!doctype html><html><head><meta charset=utf-8>"
             f"<meta name=viewport content='width=device-width,initial-scale=1'>"
             f"{meta}"
             f"<title>Basil Capture</title><style>{STYLE}</style></head>"
-            f"<body><main>{head}{body}</main></body></html>").encode()
+            f"<body><main>{head}{body}</main>{script}</body></html>").encode()
 
 
 def login_page(message=""):
@@ -415,18 +457,22 @@ def ago(ts):
     return f"{secs // 3600}h ago"
 
 
-def capture_card(tap, link=True):
+def scanner_inner(tap, link=True):
     """What the scanner is doing, from the broker rather than from here.
 
     The whole card is about a service this one deliberately knows nothing
     about, so every line degrades to a dash: no broker, no retained state,
     or a Pi that has never run are all "we don't know", not errors.
+
+    Inner HTML only: /state hands this back every couple of seconds and the
+    page swaps it in, so the card stays current without a reload - and
+    without a reload's git fetch and journalctl.
     """
     if tap is None:
-        return ("<div class=card><strong>Scanner</strong>"
+        return ("<strong>Scanner</strong>"
                 "<p class=hint style='margin:.5rem 0 0'>No <code>mqtt</code> "
                 "section in config.yaml, so this page can't see what the "
-                "scanner is doing.</p></div>")
+                "scanner is doing.</p>")
 
     s = tap.snapshot()
     if s["error"]:
@@ -451,22 +497,27 @@ def capture_card(tap, link=True):
                               if seen else "")
     more = ("<p class=hint style='margin:.5rem 0 0'>"
             "<a href='/mqtt'>Live MQTT log &rarr;</a></p>") if link else ""
-    return ("<div class=card>"
-            f"<dl><dt>Mode</dt><dd>{dash(s['mode_name'])}</dd>"
+    return (f"<dl><dt>Mode</dt><dd>{dash(s['mode_name'])}</dd>"
             f"<dt>Screen</dt><dd>{dash(s['status_name'])}</dd>"
             f"<dt>Last item</dt><dd>{last}</dd>"
             f"<dt>Queued</dt><dd>{dash(s['queue'])}</dd>"
             f"<dt>Broker says</dt><dd>{avail}{note}</dd></dl>"
-            f"{more}</div>")
+            f"{more}")
 
 
-def mqtt_page(tap, token):
-    """The live tail. Its own page so the index doesn't have to reload - and
-    doesn't have to re-run a git fetch and a journalctl - every few seconds."""
-    out = [capture_card(tap, link=False)]
-    if tap is None:
-        return page("".join(out) + "<p><a href='/'>&larr; Back</a></p>")
+def capture_card(tap, link=True):
+    """The scanner panel, wrapped in the element the poll replaces.
 
+    Two ids, because the log page's copy of the panel must not grow a link
+    to the page it is already on: /state returns both, and each page owns
+    exactly one of them.
+    """
+    el = "scanner" if link else "scanner_plain"
+    return f"<div class=card id={el}>{scanner_inner(tap, link)}</div>"
+
+
+def log_inner(tap):
+    """The message tail. Inner HTML only, for the same reason as above."""
     # Each message is a stacked block rather than a table row: a status
     # payload is 250 characters of JSON and a phone is 375 px wide, so
     # anything with columns either overflows sideways or squeezes the
@@ -479,19 +530,28 @@ def mqtt_page(tap, token):
                     f"{html.escape(e['topic'])}{flag}</div>"
                     f"<div class=evbody>{html.escape(e['payload'])}</div></div>")
     if rows:
-        out.append("<div class='card log'>" + "".join(rows) + "</div>")
-    else:
-        out.append("<div class=card><strong>MQTT log</strong>"
-                   "<p class=hint style='margin:.5rem 0 0'>Nothing yet. "
-                   "Retained state arrives the moment the broker answers; "
-                   "everything else appears as it happens.</p></div>")
+        return "".join(rows)
+    return ("<strong>MQTT log</strong>"
+            "<p class=hint style='margin:.5rem 0 0'>Nothing yet. Retained "
+            "state arrives the moment the broker answers; everything else "
+            "appears as it happens.</p>")
+
+
+def mqtt_page(tap, token):
+    """The live tail. Its own page so the index doesn't have to reload - and
+    doesn't have to re-run a git fetch and a journalctl - every few seconds."""
+    out = [capture_card(tap, link=False)]
+    if tap is None:
+        return page("".join(out) + "<p><a href='/'>&larr; Back</a></p>")
+
+    out.append(f"<div class='card log' id=log>{log_inner(tap)}</div>")
     out.append(f"<p class=hint>Newest first, the last {tap.capacity} "
                "messages, held in memory only. <b>R</b> marks a retained "
                "message - state the broker was already holding, not "
-               "something that just happened. This page reloads itself "
-               "every few seconds.</p>")
+               "something that just happened. New ones appear on their own; "
+               "with JavaScript off, reload for them.</p>")
     out.append("<p><a href='/'>&larr; Back</a></p>")
-    return page("".join(out), refresh="5")
+    return page("".join(out), live=True)
 
 
 def main_page(cfg, token, message=None, error=None):
@@ -549,7 +609,10 @@ def main_page(cfg, token, message=None, error=None):
 
     out.append("<div class=card><strong>Service log</strong><pre>"
                f"{html.escape(service_log(cfg['service']))}</pre></div>")
-    return page("".join(out))
+    # Live only for the scanner panel: the branch, the commit and the
+    # service log are answers to questions nobody asks twice a second, and
+    # each one costs a subprocess.
+    return page("".join(out), live=Handler.tap is not None)
 
 
 # ----------------------------------------------------------------------- server
@@ -657,6 +720,33 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _send_state(self):
+        """The fragments the poll swaps in, as JSON.
+
+        The page says which it has; everything is on offer, but the index
+        would otherwise be handed 200 rendered messages twice a second to
+        throw away.
+        """
+        tap = self.tap
+        query = parse_qs(self.path.partition("?")[2])
+        wanted = set(query.get("ids", ["scanner,scanner_plain,log"])[0]
+                     .split(","))
+        builders = {
+            "scanner": lambda: scanner_inner(tap),
+            "scanner_plain": lambda: scanner_inner(tap, link=False),
+            "log": lambda: log_inner(tap),
+        }
+        body = json.dumps({
+            name: build() if tap else None
+            for name, build in builders.items() if name in wanted
+        }).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
     def _form(self):
         try:
             length = int(self.headers.get("Content-Length", "0"))
@@ -676,14 +766,17 @@ class Handler(BaseHTTPRequestHandler):
             self._send_logo()
             return
         path = self.path.split("?")[0]
-        if path not in ("/", "/mqtt"):
+        if path not in ("/", "/mqtt", "/state"):
             self._send(page("<div class=card>Not found</div>"), 404)
             return
         if not self._authorized(self._cookie_token()):
             self._send(login_page(), 401)
             return
+        if path == "/state":
+            self._send_state()
+            return
         if path == "/mqtt":
-            # No git here on purpose: this one reloads every few seconds.
+            # No git here on purpose: this is the page that keeps polling.
             self._send(mqtt_page(self.tap, self._cookie_token()))
             return
         if self.path == "/?restarting=1":
