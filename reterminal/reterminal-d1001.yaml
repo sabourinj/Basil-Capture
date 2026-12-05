@@ -45,6 +45,9 @@ substitutions:
   result_sec_topic: basil/capture/settings/result_sec
   # What a scan does: consume (default), opened or discard. Retained.
   scan_mode_topic: basil/capture/settings/scan_mode
+  # Token a result screen sends back when +1 is tapped, asking the Pi
+  # for one more of the same. Never retained: it is an action.
+  repeat_topic: basil/capture/repeat
   ready_topic: basil/capture/ready
   # --- Basil brand palette (same as the Indicator) ---
   color_bg: "0x5A3A4E"
@@ -323,6 +326,11 @@ mqtt:
         - text_sensor.template.publish:
             id: scan_list_id
             state: !lambda 'return std::string(x["list_id"] | "");'
+        # Token for the +1 button ("" hides it). The Pi checks it, so a tap
+        # from a screen that has already been replaced is simply ignored.
+        - text_sensor.template.publish:
+            id: scan_repeat_id
+            state: !lambda 'return std::string(x["repeat_id"] | "");'
         - lambda: 'id(result_ms) = x["timeout_ms"] | 0;'
         - lambda: |-
             ESP_LOGI("basil", "MQTT status: %s | title='%s' body='%s' badge='%s' timeout=%dms",
@@ -340,7 +348,8 @@ mqtt:
             condition:
               lambda: |-
                 return (!id(scan_undo_id).state.empty() ||
-                        !id(scan_list_id).state.empty()) && id(result_ms) > 0;
+                        !id(scan_list_id).state.empty() ||
+                        !id(scan_repeat_id).state.empty()) && id(result_ms) > 0;
             then:
               - script.execute: undo_expire
         - script.execute: screen_sleep
@@ -447,6 +456,8 @@ text_sensor:
     id: scan_undo_id
   - platform: template
     id: scan_list_id
+  - platform: template
+    id: scan_repeat_id
 
 # --- LVGL UI ------------------------------------------------------------------
 # Everything is positioned by alignment and percentages, not absolute x/y, so
@@ -543,6 +554,7 @@ lvgl:
                             - lambda: |-
                                 lv_obj_add_flag(id(btn_undo), LV_OBJ_FLAG_HIDDEN);
                                 lv_obj_add_flag(id(btn_list), LV_OBJ_FLAG_HIDDEN);
+                                lv_obj_add_flag(id(btn_repeat), LV_OBJ_FLAG_HIDDEN);
                         widgets:
                           - label:
                               text: "\U0000e166"
@@ -583,6 +595,30 @@ lvgl:
                               text_font: montserrat_36
                     # Cart: 40 px gap to Undo (double its 20 px edge margin),
                     # same spacing rule as the Indicator.
+                    # +1: one more of what was just scanned, without
+                    # rescanning it. Spans x 412-508, a 40 px gap from the cart at 548-644.
+                    - button:
+                        id: btn_repeat
+                        hidden: true
+                        align: RIGHT_MID
+                        x: -292
+                        width: 96
+                        height: 96
+                        radius: 48
+                        bg_opa: TRANSP
+                        border_width: 0
+                        shadow_width: 0
+                        on_click:
+                          then:
+                            - mqtt.publish:
+                                topic: ${repeat_topic}
+                                payload: !lambda 'return id(scan_repeat_id).state;'
+                        widgets:
+                          - label:
+                              text: "+1"
+                              align: CENTER
+                              text_color: ${color_text}
+                              text_font: font_bold_48
                     - button:
                         id: btn_list
                         hidden: true
@@ -602,6 +638,7 @@ lvgl:
                             - lambda: |-
                                 lv_obj_add_flag(id(btn_list), LV_OBJ_FLAG_HIDDEN);
                                 lv_obj_add_flag(id(btn_undo), LV_OBJ_FLAG_HIDDEN);
+                                lv_obj_add_flag(id(btn_repeat), LV_OBJ_FLAG_HIDDEN);
                         widgets:
                           - label:
                               text: "\U0000e854"
@@ -898,12 +935,14 @@ script:
 
           // Settings (idle) and Undo (undoable success) share the top-right
           // slot - never both. The cart only appears next to Undo.
-          auto set_header_buttons = [&](bool settings, bool undo, bool list) {
+          auto set_header_buttons = [&](bool settings, bool undo, bool list,
+                                        bool repeat) {
             show(id(btn_settings), settings);
             // The mode pill is offered exactly when Settings is: on idle.
             show(id(btn_mode), settings);
             show(id(btn_undo), undo);
             show(id(btn_list), list);
+            show(id(btn_repeat), repeat);
           };
 
           auto stop_countdown = []() {
@@ -942,7 +981,7 @@ script:
                                    const char* body, const char* footer) {
             lv_obj_set_style_bg_color(id(bg_panel), lv_color_hex(bg), 0);
             show(id(reticle), false);
-            set_header_buttons(false, false, false);
+            set_header_buttons(false, false, false, false);
             lv_label_set_text(id(lbl_title), title);
             lv_label_set_text(id(lbl_body), body);
             show(id(lbl_body), body[0] != '\0');
@@ -979,7 +1018,7 @@ script:
             ESP_LOGI("basil", "render: idle (Ready to Scan)");
             lv_obj_set_style_bg_color(id(bg_panel), lv_color_hex(${color_bg}), 0);
             show(id(reticle), true);
-            set_header_buttons(true, false, false);
+            set_header_buttons(true, false, false, false);
             lv_label_set_text(id(lbl_title), "Ready to Scan");
             lv_label_set_text(id(lbl_body), "");
             show(id(lbl_body), false);
@@ -1003,7 +1042,8 @@ script:
           show(id(reticle), false);
           set_header_buttons(false,
                              s == "success" && !id(scan_undo_id).state.empty(),
-                             s == "success" && !id(scan_list_id).state.empty());
+                             s == "success" && !id(scan_list_id).state.empty(),
+                             s == "success" && !id(scan_repeat_id).state.empty());
           lv_label_set_text(id(lbl_title), title.c_str());
           lv_label_set_text(id(lbl_body), body.c_str());
           show(id(lbl_body), !body.empty());
@@ -1070,6 +1110,7 @@ script:
       - lambda: |-
           lv_obj_add_flag(id(btn_undo), LV_OBJ_FLAG_HIDDEN);
           lv_obj_add_flag(id(btn_list), LV_OBJ_FLAG_HIDDEN);
+          lv_obj_add_flag(id(btn_repeat), LV_OBJ_FLAG_HIDDEN);
 
   - id: startup_timeout
     then:

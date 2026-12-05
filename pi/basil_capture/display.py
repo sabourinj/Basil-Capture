@@ -87,6 +87,7 @@ class Display:
                                      "basil/capture/settings/result_sec")
         self.scan_mode_topic = cfg.get("scan_mode_topic",
                                        "basil/capture/settings/scan_mode")
+        self.repeat_topic = cfg.get("repeat_topic", "basil/capture/repeat")
         # Read fresh by main.py for every scan, exactly like result_sec.
         self.scan_mode = DEFAULT_SCAN_MODE
         # Status of the screen now showing, so a mode change can repaint idle
@@ -126,9 +127,22 @@ class Display:
         # for an earlier screen (an undo that finishes late, the timer that
         # returns to idle after "Undone") checks it and stands down.
         self._gen = 0
-        # (transaction_id, product, expires_monotonic) for the one scan that can
-        # currently be undone, or None.
+        # ([transaction_id, ...], product, expires_monotonic) for the scan that
+        # can currently be undone, or None. A LIST because the +1 button can
+        # add several Grocy transactions to one result screen, and undo has to
+        # take back everything the screen is claiming - not just the last one.
         self._undo = None
+        # (token, barcode, action, spoiled, amount, product, expires) for the
+        # result now on screen, so +1 can repeat it. None when nothing can be
+        # repeated. The token is the generation counter, which makes a tap
+        # from a screen that has already been replaced easy to reject.
+        self._repeat = None
+        # Set while a +1 is in flight, so a double tap adds one, not two.
+        self._repeat_busy = False
+        # Running total shown on the current result screen, and the word that
+        # titles it, so a +1 republishes the same screen rather than a new one.
+        self._total = 0
+        self._title = "Consumed"
         # (product_id, product, expires_monotonic) for the one scan that can
         # currently be added to the shopping list, or None. Same window as undo.
         self._list_offer = None
@@ -137,6 +151,7 @@ class Display:
         self._hold_until = 0.0
         self._undo_handler = None
         self._list_handler = None
+        self._repeat_handler = None
 
         self.client = mqtt.Client(
             client_id=cfg.get("client_id", "basil-capture-pi"),
@@ -173,6 +188,14 @@ class Display:
         """
         self._list_handler = handler
 
+    def set_repeat_handler(self, handler):
+        """handler(barcode, action, spoiled, amount) repeats the last scan.
+
+        Returns the same 5-tuple as the Grocy consume/open calls. Same failure
+        contract as the handlers above: raise, ideally with a `user_message`.
+        """
+        self._repeat_handler = handler
+
     # ------------------------------------------------------------------ MQTT
 
     def _on_connect(self, client, userdata, flags, rc):
@@ -194,7 +217,8 @@ class Display:
         if rc == 0:
             client.subscribe([(self.undo_topic, 1), (self.list_topic, 1),
                               (self.setting_topic, 1),
-                              (self.scan_mode_topic, 1)] +
+                              (self.scan_mode_topic, 1),
+                              (self.repeat_topic, 1)] +
                              [(t, 1) for t in self.display_avail])
             if self._ready:
                 self._announce_ready()
@@ -233,6 +257,13 @@ class Display:
                 return
             threading.Thread(target=self._handle_undo, args=(payload,),
                              daemon=True).start()
+        elif msg.topic == self.repeat_topic:
+            # An action, like undo and the shopping list: never replay it.
+            if msg.retain:
+                print("Ignoring retained repeat message")
+                return
+            threading.Thread(target=self._handle_repeat, args=(payload,),
+                             daemon=True).start()
         elif msg.topic == self.list_topic:
             # Same reasoning as undo: an action, so never replay a retained one.
             if msg.retain:
@@ -268,7 +299,7 @@ class Display:
                 self._publish_idle_locked()
 
     def _publish(self, status, title, body, badge="", timeout_ms=0, undo_id="",
-                 list_id=""):
+                 list_id="", repeat_id=""):
         # "badge", "timeout_ms", "undo_id" and "list_id" are always present, even when
         # empty/zero. The Indicator reads them with defaulting accessors anyway,
         # but emitting them unconditionally keeps retained messages from older
@@ -290,6 +321,9 @@ class Display:
             "timeout_ms": timeout_ms,
             "undo_id": undo_id,
             "list_id": list_id,
+            # Token the +1 button sends back. "" hides the button - on any
+            # screen that isn't a repeatable result, and once the window ends.
+            "repeat_id": repeat_id,
             "ts": int(time.time()),
         })
         self.client.publish(self.topic, payload, qos=1, retain=True)
@@ -303,6 +337,8 @@ class Display:
         self._gen += 1
         self._undo = None
         self._list_offer = None
+        self._repeat = None
+        self._total = 0
         self._hold_until = 0.0
 
     def _publish_idle_locked(self):
@@ -328,24 +364,44 @@ class Display:
             self._publish(Status.SCANNING, "Identifying product...", "")
 
     def show_success(self, product, amount, remaining=None, undo_id=None,
-                     product_id=None, title="Consumed"):
+                     product_id=None, title="Consumed", barcode=None,
+                     action="consume", spoiled=False, unit=1):
         """`title` says which action happened: Consumed, Opened or Discarded.
 
         The rest of the screen is identical in all three, undo included, so
         the word is the only thing that varies.
+
+        `barcode`, `action`, `spoiled` and `unit` are what the +1 button needs
+        to repeat this exact scan. They are captured here rather than read at
+        tap time because the scan mode can change in between, and +1 means
+        "one more of what I just did", not "one more of whatever is set now".
         """
-        amount = int(amount) if amount == int(amount) else amount
-        body = product if amount == 1 else f"{product}\nx {amount}"
         with self._lock:
             expires = time.monotonic() + self.result_sec + UNDO_GRACE_SEC
-            self._undo = (str(undo_id), product, expires) if undo_id else None
+            self._total = amount
+            self._title = title
+            self._undo = ([str(undo_id)], product, expires) if undo_id else None
             self._list_offer = ((str(product_id), product, expires)
                                 if product_id else None)
-            self._publish(Status.SUCCESS, title, body,
-                          badge=self._stock_badge(remaining),
-                          timeout_ms=self.result_ms,
-                          undo_id=str(undo_id) if undo_id else "",
-                          list_id=str(product_id) if product_id else "")
+            self._repeat = ((str(self._gen), barcode, action, bool(spoiled),
+                             unit, product, expires) if barcode else None)
+            self._publish_result_locked(title, product, remaining)
+
+    def _publish_result_locked(self, title, product, remaining):
+        """Publish the result screen from the current offers and total.
+
+        Shared by the first scan and every +1 after it, so the three buttons
+        and the running count can never disagree with what the Pi will accept.
+        """
+        total = self._total
+        total = int(total) if total == int(total) else total
+        body = product if total == 1 else f"{product}\nx {total}"
+        self._publish(Status.SUCCESS, title, body,
+                      badge=self._stock_badge(remaining),
+                      timeout_ms=self.result_ms,
+                      undo_id=self._undo[0][-1] if self._undo else "",
+                      list_id=self._list_offer[0] if self._list_offer else "",
+                      repeat_id=self._repeat[0] if self._repeat else "")
 
     @staticmethod
     def _stock_badge(remaining):
@@ -399,7 +455,8 @@ class Display:
     def _handle_undo(self, tid):
         with self._lock:
             cur = self._undo
-            if cur is None or cur[0] != tid or time.monotonic() > cur[2]:
+            if (cur is None or cur[0][-1] != tid
+                    or time.monotonic() > cur[2]):
                 # Stale tap: a newer scan replaced it, the window closed, or it
                 # was already used. Never undo something the user can't see.
                 print(f"Undo ignored (stale or expired): {tid!r}")
@@ -409,6 +466,8 @@ class Display:
             # result, so the shopping-list offer goes with it.
             self._undo = None
             self._list_offer = None
+            self._repeat = None
+            tids = list(cur[0])
             product = cur[1]
             gen = self._gen
 
@@ -417,12 +476,16 @@ class Display:
         if handler is None:
             error = "Undo unavailable"
         else:
-            try:
-                handler(tid)
-                print(f"Undid transaction {tid} ({product})")
-            except Exception as e:  # GrocyError carries a display-safe message
-                error = getattr(e, "user_message", None) or "Undo failed"
-                print(f"Undo failed for {tid}: {e}")
+            # Newest first, so a partial failure leaves the oldest bookings
+            # standing rather than a hole in the middle of the history.
+            for one in reversed(tids):
+                try:
+                    handler(one)
+                    print(f"Undid transaction {one} ({product})")
+                except Exception as e:  # GrocyError has a display-safe message
+                    error = getattr(e, "user_message", None) or "Undo failed"
+                    print(f"Undo failed for {one}: {e}")
+                    break
 
         with self._lock:
             if gen != self._gen:
@@ -449,6 +512,7 @@ class Display:
             # list entry would be left behind anyway.
             self._list_offer = None
             self._undo = None
+            self._repeat = None
             product = cur[1]
             gen = self._gen
 
@@ -472,6 +536,63 @@ class Display:
             else:
                 self._show_timed_locked(Status.SUCCESS, "Added to list",
                                         product, gen)
+
+    # ------------------------------------------------------------- repeat
+
+    def _handle_repeat(self, token):
+        """+1: do the same thing again and fold it into the screen on show."""
+        with self._lock:
+            cur = self._repeat
+            if cur is None or cur[0] != token or time.monotonic() > cur[6]:
+                print(f"Repeat ignored (stale or expired): {token!r}")
+                return
+            if self._repeat_busy:
+                # Two taps landing together must add one, not two.
+                print("Repeat ignored (one already in flight)")
+                return
+            self._repeat_busy = True
+            _, barcode, action, spoiled, unit, product, _ = cur
+            gen = self._gen
+            title = self._title
+
+        error = None
+        result = None
+        handler = self._repeat_handler
+        if handler is None:
+            error = "Repeat unavailable"
+        else:
+            try:
+                result = handler(barcode, action, spoiled, unit)
+            except Exception as e:
+                error = getattr(e, "user_message", None) or "Couldn't add one"
+                print(f"Repeat failed for {barcode}: {e}")
+
+        with self._lock:
+            self._repeat_busy = False
+            if gen != self._gen:
+                # A new scan owns the screen. The extra consume went through
+                # and is logged, but showing it now would clobber that scan.
+                return
+            if error:
+                self._show_timed_locked(Status.ERROR, "Not added", error, gen)
+                return
+            _, consumed, remaining, tid, _ = result
+            self._total += consumed
+            print(f"Repeated {barcode}: {self._total} total")
+            # Every offer's window restarts, so the extra unit gets the same
+            # chance to be undone as the first one did.
+            expires = time.monotonic() + self.result_sec + UNDO_GRACE_SEC
+            if self._undo and tid:
+                self._undo = (self._undo[0] + [str(tid)], product, expires)
+            elif tid:
+                self._undo = ([str(tid)], product, expires)
+            elif self._undo:
+                self._undo = (self._undo[0], product, expires)
+            if self._list_offer:
+                self._list_offer = (self._list_offer[0], product, expires)
+            if self._repeat:
+                self._repeat = cur[:6] + (expires,)
+            self._publish_result_locked(title, product, remaining)
 
     def _show_timed_locked(self, status, title, body, gen):
         """Show a result main.py doesn't know about, then return to idle.

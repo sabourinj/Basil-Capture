@@ -63,10 +63,11 @@ tools/
 
 | Topic | Payload | Notes |
 |-------|---------|-------|
-| `basil/capture/status` | `{"status","title","body","badge","timeout_ms","ts"}` | retained |
+| `basil/capture/status` | `{"status","title","body","badge","timeout_ms","undo_id","list_id","repeat_id","ts"}` | retained |
 | `basil/capture/availability` | `online` / `offline` | Pi LWT, retained |
 | `basil/capture/indicator/availability` | `online` / `offline` | Indicator LWT |
 | `basil/capture/reterminal/availability` | `online` / `offline` | reTerminal D1001 LWT |
+| `basil/capture/repeat` | repeat token | +1 on a result screen: one more of the same |
 | `basil/capture/settings/scan_mode` | `consume` / `opened` / `discard` | retained; what the next scan does |
 | `basil/capture/ready` | `ready` | Pi, NOT retained: scanner is open. Sent at startup and whenever a display connects; ends the Indicator's Starting Up screen |
 

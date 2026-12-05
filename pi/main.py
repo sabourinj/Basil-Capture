@@ -92,6 +92,23 @@ def main():
 
     display.set_list_handler(add_to_list)
 
+    def repeat(barcode, action, spoiled, amount):
+        # The +1 button on a result screen: one more of the same, with the
+        # action the original scan used rather than the mode set right now.
+        try:
+            if action == "open":
+                result = grocy.open_by_barcode(barcode, amount=amount)
+            else:
+                result = grocy.consume_by_barcode(barcode, amount=amount,
+                                                  spoiled=spoiled)
+        except Exception:
+            reader.beep("error")
+            raise
+        reader.beep("success")
+        return result
+
+    display.set_repeat_handler(repeat)
+
     # Scans that never reached Grocy are kept on disk and replayed, so a wifi
     # blip costs accuracy in the log rather than in stock. See scan_queue.py.
     queue = ScanQueue(b.get("offline_queue_path", "scan_queue.jsonl"),
@@ -173,7 +190,9 @@ def main():
                     display.show_success(product, consumed, remaining,
                                          undo_id=undo_id,
                                          product_id=product_id,
-                                         title=title)
+                                         title=title, barcode=barcode,
+                                         action=action, spoiled=spoiled,
+                                         unit=amount)
                     reader.beep("success")
                     # Grocy just answered, so anything held back from an
                     # earlier outage can go now instead of at the next tick.

@@ -47,6 +47,9 @@ substitutions:
   # What a scan does: consume (default), opened or discard. Retained, so
   # both displays and the Pi always agree on it.
   scan_mode_topic: basil/capture/settings/scan_mode
+  # Token a result screen sends back when +1 is tapped, asking the Pi
+  # for one more of the same. Never retained: it is an action.
+  repeat_topic: basil/capture/repeat
   # Pi -> Indicator, NOT retained: "my scanner is open". Ends Starting Up.
   ready_topic: basil/capture/ready
   # --- Basil brand palette (matched to the app) ---
@@ -258,6 +261,11 @@ mqtt:
         - text_sensor.template.publish:
             id: scan_list_id
             state: !lambda 'return std::string(x["list_id"] | "");'
+        # Token for the +1 button ("" hides it). The Pi checks it, so a tap
+        # from a screen that has already been replaced is simply ignored.
+        - text_sensor.template.publish:
+            id: scan_repeat_id
+            state: !lambda 'return std::string(x["repeat_id"] | "");'
         # How long the Pi will leave this screen up. 0 on screens that don't
         # time out, which is what hides the countdown bar.
         - lambda: 'id(result_ms) = x["timeout_ms"] | 0;'
@@ -284,7 +292,8 @@ mqtt:
             condition:
               lambda: |-
                 return (!id(scan_undo_id).state.empty() ||
-                        !id(scan_list_id).state.empty()) && id(result_ms) > 0;
+                        !id(scan_list_id).state.empty() ||
+                        !id(scan_repeat_id).state.empty()) && id(result_ms) > 0;
             then:
               - script.execute: undo_expire
         - script.execute: screen_sleep
@@ -409,6 +418,8 @@ text_sensor:
     id: scan_undo_id
   - platform: template
     id: scan_list_id
+  - platform: template
+    id: scan_repeat_id
 
 # --- Display stack ----------------------------------------------------------
 i2c:
@@ -578,6 +589,7 @@ lvgl:
                             - lambda: |-
                                 lv_obj_add_flag(id(btn_undo), LV_OBJ_FLAG_HIDDEN);
                                 lv_obj_add_flag(id(btn_list), LV_OBJ_FLAG_HIDDEN);
+                                lv_obj_add_flag(id(btn_repeat), LV_OBJ_FLAG_HIDDEN);
                         widgets:
                           - label:
                               text: "\U0000e166"   # undo
@@ -622,6 +634,30 @@ lvgl:
                               align: CENTER
                               text_color: ${color_text}
                               text_font: montserrat_20
+                    # +1: one more of what was just scanned, without
+                    # rescanning it. Spans x 252-308, a 24 px gap from the cart at 332-388.
+                    - button:
+                        id: btn_repeat
+                        hidden: true
+                        align: RIGHT_MID
+                        x: -172
+                        width: 56
+                        height: 56
+                        radius: 28
+                        bg_opa: TRANSP
+                        border_width: 0
+                        shadow_width: 0
+                        on_click:
+                          then:
+                            - mqtt.publish:
+                                topic: ${repeat_topic}
+                                payload: !lambda 'return id(scan_repeat_id).state;'
+                        widgets:
+                          - label:
+                              text: "+1"
+                              align: CENTER
+                              text_color: ${color_text}
+                              text_font: font_bold_28
                     - button:
                         id: btn_list
                         hidden: true
@@ -644,6 +680,7 @@ lvgl:
                             - lambda: |-
                                 lv_obj_add_flag(id(btn_list), LV_OBJ_FLAG_HIDDEN);
                                 lv_obj_add_flag(id(btn_undo), LV_OBJ_FLAG_HIDDEN);
+                                lv_obj_add_flag(id(btn_repeat), LV_OBJ_FLAG_HIDDEN);
                         widgets:
                           - label:
                               text: "\U0000e854"   # add_shopping_cart
@@ -1064,7 +1101,8 @@ script:
           // (a success the Pi can undo) - never both, and nothing while
           // scanning, on errors, or while the Pi is offline. The cart button
           // to its left only ever appears on a success, next to Undo.
-          auto set_header_buttons = [](bool settings, bool undo, bool list) {
+          auto set_header_buttons = [](bool settings, bool undo, bool list,
+                                       bool repeat) {
             if (settings) lv_obj_clear_flag(id(btn_settings), LV_OBJ_FLAG_HIDDEN);
             else          lv_obj_add_flag(id(btn_settings), LV_OBJ_FLAG_HIDDEN);
             // The mode pill is offered exactly when Settings is: on idle.
@@ -1074,6 +1112,8 @@ script:
             else          lv_obj_add_flag(id(btn_undo), LV_OBJ_FLAG_HIDDEN);
             if (list)     lv_obj_clear_flag(id(btn_list), LV_OBJ_FLAG_HIDDEN);
             else          lv_obj_add_flag(id(btn_list), LV_OBJ_FLAG_HIDDEN);
+            if (repeat)   lv_obj_clear_flag(id(btn_repeat), LV_OBJ_FLAG_HIDDEN);
+            else          lv_obj_add_flag(id(btn_repeat), LV_OBJ_FLAG_HIDDEN);
           };
 
           // Helper: re-assert alignment after every text change. LVGL positions
@@ -1132,7 +1172,7 @@ script:
           if (id(starting_up)) {
             lv_obj_set_style_bg_color(id(bg_panel), lv_color_hex(${color_bg}), 0);
             set_brackets(false);
-            set_header_buttons(false, false, false);
+            set_header_buttons(false, false, false, false);
             lv_label_set_text(id(lbl_title), "Starting Up");
             lv_label_set_text(id(lbl_body), "");
             lv_obj_add_flag(id(lbl_body), LV_OBJ_FLAG_HIDDEN);
@@ -1150,7 +1190,7 @@ script:
           if (!id(broker_up)) {
             lv_obj_set_style_bg_color(id(bg_panel), lv_color_hex(${color_bg_dark}), 0);
             set_brackets(false);
-            set_header_buttons(false, false, false);
+            set_header_buttons(false, false, false, false);
             lv_label_set_text(id(lbl_title), "Basil Capture");
             lv_label_set_text(id(lbl_body), "offline");
             lv_obj_clear_flag(id(lbl_body), LV_OBJ_FLAG_HIDDEN);
@@ -1166,7 +1206,7 @@ script:
           if (!id(pi_online)) {
             lv_obj_set_style_bg_color(id(bg_panel), lv_color_hex(${color_bg_dark}), 0);
             set_brackets(false);
-            set_header_buttons(false, false, false);
+            set_header_buttons(false, false, false, false);
             lv_label_set_text(id(lbl_title), "Basil Capture");
             lv_label_set_text(id(lbl_body), "offline");
             lv_obj_clear_flag(id(lbl_body), LV_OBJ_FLAG_HIDDEN);
@@ -1187,7 +1227,7 @@ script:
           if (s == "idle" || s.empty()) {
             lv_obj_set_style_bg_color(id(bg_panel), lv_color_hex(${color_bg}), 0);
             set_brackets(true);
-            set_header_buttons(true, false, false);
+            set_header_buttons(true, false, false, false);
             lv_label_set_text(id(lbl_title), "Ready to Scan");
             // Hidden, not just emptied: an empty label is still a full line tall
             // in the flex column, which would push the title off-center.
@@ -1215,7 +1255,8 @@ script:
           set_brackets(false);
           set_header_buttons(false,
                              s == "success" && !id(scan_undo_id).state.empty(),
-                             s == "success" && !id(scan_list_id).state.empty());
+                             s == "success" && !id(scan_list_id).state.empty(),
+                             s == "success" && !id(scan_repeat_id).state.empty());
           // Every optional row is hidden when empty rather than just blanked.
           // An empty label still occupies a full line in a flex column, which
           // would push the title off-center - "scanning" sends no body at all,
@@ -1280,6 +1321,7 @@ script:
       - lambda: |-
           lv_obj_add_flag(id(btn_undo), LV_OBJ_FLAG_HIDDEN);
           lv_obj_add_flag(id(btn_list), LV_OBJ_FLAG_HIDDEN);
+          lv_obj_add_flag(id(btn_repeat), LV_OBJ_FLAG_HIDDEN);
 
   # Give the Pi `startup_grace` to check in after we connect. If it hasn't by
   # then, drop out of Starting Up so the real offline screen shows.
