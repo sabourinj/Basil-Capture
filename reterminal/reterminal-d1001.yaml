@@ -272,11 +272,12 @@ font:
     bpp: 4
     glyphs: " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"
   #   e8b8 = settings    e166 = undo    e854 = add_shopping_cart
+#   e8b3 = history (Recent)
   - file: "gfonts://Material+Symbols+Outlined"
     id: font_icons
     size: 56
     bpp: 4
-    glyphs: ["\U0000e8b8", "\U0000e166", "\U0000e854"]
+    glyphs: ["\U0000e8b8", "\U0000e166", "\U0000e854", "\U0000e8b3"]
 
 # --- MQTT ---------------------------------------------------------------------
 mqtt:
@@ -576,6 +577,33 @@ lvgl:
                         widgets:
                           - label:
                               text: "\U0000e8b8"
+                              align: CENTER
+                              text_color: ${color_text}
+                              text_font: font_icons
+                    # Recent, idle only: the last 5 transactions, each one
+                    # still undoable. It sits in the cart's slot (x 548-644, a
+                    # 40 px gap from the gear, the same spacing as undo/cart):
+                    # the cart is only up on a success, where this is hidden.
+                    - button:
+                        id: btn_recent
+                        hidden: true
+                        align: RIGHT_MID
+                        x: -156
+                        width: 96
+                        height: 96
+                        radius: 48
+                        bg_opa: TRANSP
+                        border_width: 0
+                        shadow_width: 0
+                        on_click:
+                          then:
+                            - lvgl.page.show: history_page
+                            # The timer Settings uses, so Recent can't be left
+                            # up on the shelf either.
+                            - script.execute: settings_autoclose
+                        widgets:
+                          - label:
+                              text: "\U0000e8b3"
                               align: CENTER
                               text_color: ${color_text}
                               text_font: font_icons
@@ -952,32 +980,10 @@ lvgl:
                     then:
                       - lambda: 'id(screen_timeout_idx) = (int) x;'
                       - script.execute: screen_sleep
-        # Recent sits beside Done, 40 px apart: 60-380 and 420-740.
+        # Done alone now that Recent has its own icon in the header.
         - button:
             align: BOTTOM_MID
-            x: -180
-            y: -48
-            width: 320
-            height: 96
-            radius: 48
-            bg_color: ${color_bg_dark}
-            bg_opa: COVER
-            border_width: 0
-            shadow_width: 0
-            on_click:
-              then:
-                - lvgl.page.show: history_page
-                # Reuse the Settings timer so Recent can't be left up either.
-                - script.execute: settings_autoclose
-            widgets:
-              - label:
-                  text: "Recent"
-                  align: CENTER
-                  text_color: ${color_text}
-                  text_font: font_bold_48
-        - button:
-            align: BOTTOM_MID
-            x: 180
+            x: 0
             y: -48
             width: 320
             height: 96
@@ -1301,6 +1307,8 @@ script:
           auto set_header_buttons = [&](bool settings, bool undo, bool list,
                                         bool repeat) {
             show(id(btn_settings), settings);
+            // Recent rides with the gear: both are idle-only.
+            show(id(btn_recent), settings);
             // The mode pill (at the bottom of the screen, not up here)
             // is offered exactly when Settings is: on idle.
             show(id(btn_mode), settings);

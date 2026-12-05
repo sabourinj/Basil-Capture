@@ -182,11 +182,12 @@ font:
   # time (first build downloads the font; ESPHome caches it afterwards). Only
   # the glyphs we draw are kept, so it costs almost nothing in flash.
   #   e8b8 = settings (gear)    e166 = undo    e854 = add_shopping_cart
+#   e8b3 = history (Recent)
   - file: "gfonts://Material+Symbols+Outlined"
     id: font_icons
     size: 32
     bpp: 4
-    glyphs: ["\U0000e8b8", "\U0000e166", "\U0000e854"]
+    glyphs: ["\U0000e8b8", "\U0000e166", "\U0000e854", "\U0000e8b3"]
 
 ota:
   - platform: esphome
@@ -608,6 +609,33 @@ lvgl:
                         widgets:
                           - label:
                               text: "\U0000e8b8"   # settings
+                              align: CENTER
+                              text_color: ${color_text}
+                              text_font: font_icons
+                    # Recent, idle only: the last 5 transactions, each one
+                    # still undoable. It sits in the cart's slot (x 332-388, a
+                    # 24 px gap from the gear, the same spacing as undo/cart):
+                    # the cart is only up on a success, where this is hidden.
+                    - button:
+                        id: btn_recent
+                        hidden: true
+                        align: RIGHT_MID
+                        x: -92
+                        width: 56
+                        height: 56
+                        radius: 28
+                        bg_opa: TRANSP
+                        border_width: 0
+                        shadow_width: 0
+                        on_click:
+                          then:
+                            - lvgl.page.show: history_page
+                            # The timer Settings uses, so Recent can't be left
+                            # up on the shelf either.
+                            - script.execute: settings_autoclose
+                        widgets:
+                          - label:
+                              text: "\U0000e8b3"   # history
                               align: CENTER
                               text_color: ${color_text}
                               text_font: font_icons
@@ -1105,33 +1133,11 @@ lvgl:
                 - lambda: 'id(screen_timeout_idx) = (int) x;'
                 # Restart the countdown so the new timeout applies right away.
                 - script.execute: screen_sleep
-        # Recent sits beside Done, 18 px apart: 41-231 and 249-439.
-        - button:
-            align: BOTTOM_MID
-            x: -104
-            y: -28
-            width: 190
-            height: 56
-            radius: 28
-            bg_color: ${color_bg_dark}
-            bg_opa: COVER
-            border_width: 0
-            shadow_width: 0
-            on_click:
-              then:
-                - lvgl.page.show: history_page
-                # Reuse the Settings timer so Recent can't be left up either.
-                - script.execute: settings_autoclose
-            widgets:
-              - label:
-                  text: "Recent"
-                  align: CENTER
-                  text_color: ${color_text}
-                  text_font: montserrat_28
+        # Done alone now that Recent has its own icon in the header.
         - button:
             id: btn_settings_done
             align: BOTTOM_MID
-            x: 104
+            x: 0
             y: -28
             width: 190
             height: 56
@@ -1468,6 +1474,9 @@ script:
                                        bool repeat) {
             if (settings) lv_obj_clear_flag(id(btn_settings), LV_OBJ_FLAG_HIDDEN);
             else          lv_obj_add_flag(id(btn_settings), LV_OBJ_FLAG_HIDDEN);
+            // Recent rides with the gear: both are idle-only.
+            if (settings) lv_obj_clear_flag(id(btn_recent), LV_OBJ_FLAG_HIDDEN);
+            else          lv_obj_add_flag(id(btn_recent), LV_OBJ_FLAG_HIDDEN);
             // The mode pill (at the bottom of the screen, not up here)
             // is offered exactly when Settings is: on idle.
             if (settings) lv_obj_clear_flag(id(btn_mode), LV_OBJ_FLAG_HIDDEN);
