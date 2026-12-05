@@ -203,6 +203,31 @@ def do_pull(cfg):
     return f"{out}\nRestart the scanner to run it."
 
 
+def do_restart_web(cfg):
+    """Restart the web admin itself - the one thing it could not update.
+
+    Not via systemctl: asking systemd to restart the unit you are serving
+    from needs its own sudoers rule, and the client can be killed mid-job.
+    The unit is Restart=on-failure, so exiting non-zero is all it takes;
+    systemd brings us back after RestartSec. The exit is deferred by a
+    couple of seconds so this request - and the browser's follow-up GET of
+    the waiting page - are answered first.
+    """
+    if not os.environ.get("INVOCATION_ID"):
+        # Started by hand, so nothing would bring it back.
+        raise CommandError("Not running under systemd: restart it yourself.")
+
+    def bye():
+        print("Restarting on request from the web admin page", file=sys.stderr)
+        sys.stderr.flush()
+        # _exit, not sys.exit: we are in a thread, and a clean shutdown of a
+        # server whose point is to stop serving buys nothing.
+        os._exit(1)
+
+    threading.Timer(2.0, bye).start()
+    return "Restarting the web admin"
+
+
 def do_restart(cfg):
     service = cfg["service"]
     # -n so it fails loudly instead of hanging on a password prompt that
@@ -212,6 +237,7 @@ def do_restart(cfg):
 
 
 ACTIONS = {
+    "restart_web": lambda cfg, form: do_restart_web(cfg),
     "fetch": lambda cfg, form: do_fetch(cfg),
     "pull": lambda cfg, form: do_pull(cfg),
     "restart": lambda cfg, form: do_restart(cfg),
@@ -271,14 +297,17 @@ def logo_path():
     return None
 
 
-def page(body):
+def page(body, refresh=None):
     # The leaf follows the wordmark, as it does on the displays' header.
     # alt is empty on purpose: the title says "Basil Capture" right beside it,
     # so a checkout without the png loses a picture, not a word.
     head = ("<h1>Basil Capture<img src='/logo.png' class=logo alt=''></h1>"
             if logo_path() else "<h1>Basil Capture</h1>")
+    meta = (f"<meta http-equiv=refresh content='{refresh}'>"
+            if refresh else "")
     return (f"<!doctype html><html><head><meta charset=utf-8>"
             f"<meta name=viewport content='width=device-width,initial-scale=1'>"
+            f"{meta}"
             f"<title>Basil Capture</title><style>{STYLE}</style></head>"
             f"<body><main>{head}{body}</main></body></html>").encode()
 
@@ -289,6 +318,14 @@ def login_page(message=""):
                 "<form class=card method=post action='/login'>"
                 "<input type=password name=token placeholder='Token' autofocus>"
                 "<button>Unlock</button></form>")
+
+
+def restarting_page():
+    """Shown while the service is away. Ten seconds covers the unit's
+    RestartSec plus a slow start; a page that arrives early just reloads."""
+    return page("<div class='card msg'>Restarting the web admin. This page "
+                "comes back on its own in a few seconds.</div>",
+                refresh="10; url=/")
 
 
 def main_page(cfg, token, message=None, error=None):
@@ -330,7 +367,8 @@ def main_page(cfg, token, message=None, error=None):
     out.append("<div class='card row'>")
     for action, label, cls in (("fetch", "Check for updates", "secondary"),
                                ("pull", "Update this branch", ""),
-                               ("restart", "Restart scanner", "secondary")):
+                               ("restart", "Restart scanner", "secondary"),
+                               ("restart_web", "Restart this page", "secondary")):
         out.append(f"<form method=post action='/act'>{hidden}"
                    f"<input type=hidden name=action value={action}>"
                    f"<button class='{cls}'>{label}</button></form>")
@@ -338,7 +376,9 @@ def main_page(cfg, token, message=None, error=None):
     out.append("<p class=hint>Check for updates asks GitHub what is new and "
                "changes nothing here. Update this branch brings those commits "
                "down. Switching or updating does not take effect until you "
-               "restart the scanner.</p>")
+               "restart the scanner - and an update to this page itself "
+               "until you restart the page, which takes a few seconds and "
+               "comes back on its own.</p>")
 
     out.append("<div class=card><strong>Service log</strong><pre>"
                f"{html.escape(service_log(cfg['service']))}</pre></div>")
@@ -466,10 +506,16 @@ class Handler(BaseHTTPRequestHandler):
             self._send_logo()
             return
         if self.path.split("?")[0] != "/":
-            self._send(page("<h1>Not found</h1>"), 404)
+            self._send(page("<div class=card>Not found</div>"), 404)
             return
         if not self._authorized(self._cookie_token()):
             self._send(login_page(), 401)
+            return
+        if self.path == "/?restarting=1":
+            # Served by the process that is seconds from exiting; by the time
+            # this page reloads, its replacement is answering. The flash goes
+            # now, so the page that comes back isn't still announcing it.
+            self._send(restarting_page(), clear_flash=True)
             return
         message, error = self._read_flash()
         self._send(main_page(self.cfg, self._cookie_token(),
@@ -489,7 +535,7 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if path != "/act":
-            self._send(page("<h1>Not found</h1>"), 404)
+            self._send(page("<div class=card>Not found</div>"), 404)
             return
 
         # Both must check out: the cookie proves the session, the body token
@@ -499,7 +545,8 @@ class Handler(BaseHTTPRequestHandler):
             self._send(login_page("Session expired."), 401)
             return
 
-        action = ACTIONS.get(form.get("action", [""])[0])
+        name = form.get("action", [""])[0]
+        action = ACTIONS.get(name)
         if action is None:
             self._redirect("/", flash={"e": "Unknown action"})
             return
@@ -511,7 +558,11 @@ class Handler(BaseHTTPRequestHandler):
                 message, error = action(self.cfg, form), None
             except CommandError as e:
                 message, error = None, str(e)
-        self._redirect("/", flash={"m": message, "e": error})
+        # The restart answers from a process that is seconds from exiting,
+        # so it lands on a page that waits rather than on one that will be
+        # refused mid-restart.
+        target = "/?restarting=1" if name == "restart_web" and not error else "/"
+        self._redirect(target, flash={"m": message, "e": error})
 
 
 def load_config(path):

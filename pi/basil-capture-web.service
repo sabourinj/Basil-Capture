@@ -16,6 +16,10 @@ Type=simple
 User=pi
 WorkingDirectory=/home/pi/basil-capture/pi
 ExecStart=/home/pi/basil-capture/pi/venv/bin/python /home/pi/basil-capture/pi/web_admin.py -c /home/pi/basil-capture/pi/config.yaml
+# Also how the page restarts itself: "Restart this page" exits
+# non-zero rather than asking systemd for a restart it would need its
+# own sudo rule to request. Don't change this to Restart=always
+# without checking web_admin.do_restart_web.
 Restart=on-failure
 RestartSec=5
 

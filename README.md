@@ -223,6 +223,9 @@ phone. `pi/web_admin.py` is a small page that shows the current branch and
 commit and offers fetch, branch switch, pull, restart, plus the tail of the
 service log. Python standard library only — no new dependencies.
 
+Every action answers with a redirect, so the browser never sits on a POST and
+a refresh can't repeat a branch switch or a restart.
+
 Add a `web_admin:` section to `config.yaml` with a long random `token`, then:
 
 ```bash
@@ -245,6 +248,14 @@ Without that rule everything else still works; the button just reports that it
 needs a password. It is a separate unit from `basil-capture.service` on
 purpose: a crash here can't stop scans, and restarting the scanner from the
 page doesn't restart the thing serving the page.
+
+**Restart this page** is how the web admin updates itself, since a pull only
+changes the file on disk and the running process keeps the old code. It needs
+no sudo rule: the unit is `Restart=on-failure`, so the page answers the
+request, waits two seconds and exits non-zero, and systemd starts it again
+after `RestartSec`. The browser lands on a page that reloads itself once the
+replacement is up. Run by hand rather than under systemd, the button refuses
+instead — nothing would bring it back.
 
 **This page changes the code the Pi runs.** It refuses to start without a
 token, only accepts branch names git itself just reported, never builds a
