@@ -69,7 +69,13 @@ tools/
 | `basil/capture/reterminal/availability` | `online` / `offline` | reTerminal D1001 LWT |
 | `basil/capture/ready` | `ready` | Pi, NOT retained: scanner is open. Sent at startup and whenever a display connects; ends the Indicator's Starting Up screen |
 
-`status` is one of `idle`, `scanning`, `success`, `error`.
+`status` is one of `idle`, `scanning`, `success`, `error`, `queued`.
+
+`queued` means Grocy couldn't be reached, so the scan was written to the
+Pi's on-disk queue and will be replayed when Grocy answers again. A scan
+Grocy *does* answer and refuse is an `error`, not queued — retrying it
+would never change the answer. See `behavior.offline_queue_*` in
+`config.example.yaml`.
 
 `badge` is the stock pill under the product name — what's left after a consume
 (`"3 remaining"`), or `"Last available"` when that was the last one. The pill

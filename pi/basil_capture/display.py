@@ -53,6 +53,11 @@ class Status(Enum):
     SCANNING = "scanning"
     SUCCESS = "success"
     ERROR = "error"
+    # Grocy was unreachable, so the scan went to the on-disk queue instead of
+    # being lost. Not an error: nothing is wrong with the item, and the consume
+    # will still happen. Firmware older than this gives it the plain background
+    # and still shows the title and body, which degrades acceptably.
+    QUEUED = "queued"
 
 
 class Display:
@@ -310,6 +315,29 @@ class Display:
             self._supersede()
             self._publish(Status.ERROR, "Error", message,
                           timeout_ms=self.result_ms)
+
+    def show_queued(self, depth):
+        """Grocy couldn't be reached; the scan is saved and will be replayed.
+
+        No undo is offered: there is no transaction to undo yet. The badge
+        carries the backlog depth so a long outage is visible at the shelf
+        rather than only in the log.
+        """
+        with self._lock:
+            self._supersede()
+            badge = "1 waiting" if depth == 1 else f"{depth} waiting"
+            self._publish(Status.QUEUED, "Saved for later",
+                          "Can't reach Grocy", badge=badge,
+                          timeout_ms=self.result_ms)
+
+    def show_notice(self, title, body, status=Status.SUCCESS):
+        """A screen the scan loop doesn't know about, shown then cleared.
+
+        Used by the queue flusher, which runs on its own thread and can finish
+        at any moment - including while main.py is parked in read_scan().
+        """
+        with self._lock:
+            self._show_timed_locked(status, title, body, self._gen)
 
     # --------------------------------------------------------------- undo
 

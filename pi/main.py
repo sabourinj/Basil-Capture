@@ -17,6 +17,7 @@ import yaml
 from basil_capture.barcode_reader import BarcodeReader
 from basil_capture.grocy_client import GrocyClient, GrocyError
 from basil_capture.display import Display
+from basil_capture.scan_queue import ScanQueue, QueueFlusher
 
 
 def load_config(path):
@@ -91,6 +92,24 @@ def main():
 
     display.set_list_handler(add_to_list)
 
+    # Scans that never reached Grocy are kept on disk and replayed, so a wifi
+    # blip costs accuracy in the log rather than in stock. See scan_queue.py.
+    queue = ScanQueue(b.get("offline_queue_path", "scan_queue.jsonl"),
+                      max_items=b.get("offline_queue_max", 500))
+
+    def replay(barcode, amount, spoiled):
+        grocy.consume_by_barcode(barcode, amount=amount, spoiled=spoiled)
+
+    def on_synced(count, left):
+        item = "scan" if count == 1 else "scans"
+        print(f"Synced {count} queued {item} to Grocy ({left} left)")
+        display.show_notice("Synced", f"{count} queued {item}")
+        reader.beep("success")
+
+    flusher = QueueFlusher(queue, replay, on_synced=on_synced,
+                           interval=b.get("offline_queue_retry_sec", 30))
+    flusher.start()
+
     reader.grab()
     reader.beep("ready")
     display.show_idle()
@@ -138,12 +157,29 @@ def main():
                                          undo_id=undo_id,
                                          product_id=product_id)
                     reader.beep("success")
+                    # Grocy just answered, so anything held back from an
+                    # earlier outage can go now instead of at the next tick.
+                    flusher.poke()
                 except GrocyError as e:
                     print(f"  error: {e}", file=sys.stderr)
-                    display.show_error(e.user_message)
                     # Distinct tones: "Grocy said no to this item" vs "Grocy
                     # is unreachable, it's not the item's fault".
                     reader.beep("server_error" if e.server_side else "error")
+                    if not e.server_side:
+                        display.show_error(e.user_message)
+                    else:
+                        # The item left the shelf whether or not the server
+                        # heard about it. Keep the scan instead of dropping it.
+                        depth = queue.add(
+                            barcode,
+                            amount=g["consume_amount"],
+                            spoiled=g.get("spoil_on_consume", False),
+                        )
+                        if depth is None:
+                            display.show_error("Queue full")
+                        else:
+                            print(f"  queued for retry ({depth} waiting)")
+                            display.show_queued(depth)
 
             # display.result_sec follows the Indicator's Settings slider, so it
             # is read fresh each time rather than once at startup. The Undo
@@ -158,6 +194,7 @@ def main():
     except KeyboardInterrupt:
         pass
     finally:
+        flusher.stop()
         reader.ungrab()
         display.close()
         print("\nStopped.")

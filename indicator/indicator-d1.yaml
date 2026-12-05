@@ -52,6 +52,7 @@ substitutions:
   color_success: "0x6FB06B"   # Basil mint-forward green (readable on dark)
   color_error: "0xC0392B"     # error red
   color_scanning: "0x8E6C88"  # muted purple-lavender for "looking up"
+  color_queued: "0xC98A2C"    # amber: saved to the Pi's queue, not yet in Grocy
   color_bracket: "0xC9B8C4"   # scanner reticle lavender-grey
   color_text: "0xFFFFFF"      # primary white text
   color_text_dim: "0xC9B8C4"  # secondary lavender-grey text (dark bgs only)
@@ -1145,6 +1146,7 @@ script:
           if      (s == "success")  color = ${color_success};
           else if (s == "error")    color = ${color_error};
           else if (s == "scanning") color = ${color_scanning};
+          else if (s == "queued")   color = ${color_queued};
 
           ESP_LOGI("basil", "render: %s | title='%s' badge='%s'",
                    s.c_str(), title.c_str(), badge.c_str());
@@ -1201,7 +1203,8 @@ script:
                   lambda: |-
                     std::string s = id(scan_status).state;
                     bool active = id(pi_online) && id(broker_up) &&
-                        (s == "scanning" || s == "success" || s == "error");
+                        (s == "scanning" || s == "success" ||
+                         s == "error" || s == "queued");
                     // Stay lit while starting up so it's clear the unit is alive.
                     return !active && !id(starting_up);
                 then:

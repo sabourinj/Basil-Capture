@@ -88,6 +88,19 @@ behavior:
     - '^[a-z][a-z0-9+.-]*://'   # anything with a scheme: https://, http://, ...
     - '^www\.'                  # bare www.example.com
 
+  # Scans that never reached Grocy (timeout, network error, 5xx) are written
+  # here and replayed once it answers again, so an outage doesn't silently
+  # leave stock too high. A scan Grocy ANSWERS and refuses is not queued: that
+  # is a real answer. Relative paths are resolved against the service's working
+  # directory, so give an absolute path if you run it from systemd.
+  offline_queue_path: scan_queue.jsonl
+  # How often to retry the backlog. A successful live scan also triggers one
+  # immediately, so this is only the floor for a shelf nobody is using.
+  offline_queue_retry_sec: 30
+  # Past this many waiting scans, new ones are refused with "Queue full"
+  # instead of growing the file without limit.
+  offline_queue_max: 500
+
   # How long success/error stays on screen before returning to "Ready to Scan".
   # Also drives the Indicator's countdown bar, which drains over exactly this
   # span - change it here only, the firmware has no duration of its own and

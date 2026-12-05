@@ -50,6 +50,7 @@ substitutions:
   color_success: "0x6FB06B"
   color_error: "0xC0392B"
   color_scanning: "0x8E6C88"
+  color_queued: "0xC98A2C"
   color_bracket: "0xC9B8C4"
   color_text: "0xFFFFFF"
   color_text_dim: "0xC9B8C4"
@@ -938,6 +939,7 @@ script:
           if      (s == "success")  color = ${color_success};
           else if (s == "error")    color = ${color_error};
           else if (s == "scanning") color = ${color_scanning};
+          else if (s == "queued")   color = ${color_queued};
 
           ESP_LOGI("basil", "render: %s | title='%s' badge='%s'",
                    s.c_str(), title.c_str(), badge.c_str());
@@ -999,7 +1001,8 @@ script:
                   lambda: |-
                     std::string s = id(scan_status).state;
                     bool active = id(pi_online) && id(broker_up) &&
-                        (s == "scanning" || s == "success" || s == "error");
+                        (s == "scanning" || s == "success" ||
+                         s == "error" || s == "queued");
                     return !active && !id(starting_up);
                 then:
                   - light.turn_off: backlight
