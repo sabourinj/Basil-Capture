@@ -1360,7 +1360,11 @@ lvgl:
                         id: lbl_hist_0
                         text: ""
                         align: LEFT_MID
-                        width: 62%
+                        width: 71%
+                        # One line of montserrat_20 tall. DOT truncates when the text
+                        # runs out of HEIGHT, so a label free to grow downwards
+                        # wrapped onto a second line instead of ever dotting.
+                        height: 30
                         long_mode: DOT
                         text_color: ${color_text}
                         text_font: montserrat_20
@@ -1403,7 +1407,11 @@ lvgl:
                         id: lbl_hist_1
                         text: ""
                         align: LEFT_MID
-                        width: 62%
+                        width: 71%
+                        # One line of montserrat_20 tall. DOT truncates when the text
+                        # runs out of HEIGHT, so a label free to grow downwards
+                        # wrapped onto a second line instead of ever dotting.
+                        height: 30
                         long_mode: DOT
                         text_color: ${color_text}
                         text_font: montserrat_20
@@ -1446,7 +1454,11 @@ lvgl:
                         id: lbl_hist_2
                         text: ""
                         align: LEFT_MID
-                        width: 62%
+                        width: 71%
+                        # One line of montserrat_20 tall. DOT truncates when the text
+                        # runs out of HEIGHT, so a label free to grow downwards
+                        # wrapped onto a second line instead of ever dotting.
+                        height: 30
                         long_mode: DOT
                         text_color: ${color_text}
                         text_font: montserrat_20
@@ -1489,7 +1501,11 @@ lvgl:
                         id: lbl_hist_3
                         text: ""
                         align: LEFT_MID
-                        width: 62%
+                        width: 71%
+                        # One line of montserrat_20 tall. DOT truncates when the text
+                        # runs out of HEIGHT, so a label free to grow downwards
+                        # wrapped onto a second line instead of ever dotting.
+                        height: 30
                         long_mode: DOT
                         text_color: ${color_text}
                         text_font: montserrat_20
@@ -1532,7 +1548,11 @@ lvgl:
                         id: lbl_hist_4
                         text: ""
                         align: LEFT_MID
-                        width: 62%
+                        width: 71%
+                        # One line of montserrat_20 tall. DOT truncates when the text
+                        # runs out of HEIGHT, so a label free to grow downwards
+                        # wrapped onto a second line instead of ever dotting.
+                        height: 30
                         long_mode: DOT
                         text_color: ${color_text}
                         text_font: montserrat_20
