@@ -1179,6 +1179,12 @@ lvgl:
               flex_flow: column
               flex_align_main: center
               flex_align_cross: center
+              # A column flex has ONE track as wide as its widest child, and
+              # the track itself is placed START unless told otherwise - so
+              # with every row hidden the title and the empty note shrank the
+              # track and sat against the left edge. The rows are width:100%,
+              # which is why the page only looked wrong when it was empty.
+              flex_align_track: center
               pad_row: 10
             widgets:
               - label:
@@ -1405,9 +1411,9 @@ lvgl:
                   text: "Nothing to undo yet"
                   text_color: ${color_text_dim}
                   text_font: montserrat_36
+        # The only button on this page, so it sits in the middle.
         - button:
             align: BOTTOM_MID
-            x: 180
             y: -48
             width: 320
             height: 96
