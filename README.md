@@ -51,10 +51,12 @@ pi/                     Raspberry Pi capture service (Python)
   basil-capture.service systemd unit
   web_admin.py          optional web GUI: branch switch, update, MQTT view
   basil-capture-web.service  its systemd unit
-hmi/                    the displays' firmware
-  basil-display.yaml    shared ESPHome package: the logic both displays run
-  indicator-d1.yaml     SenseCAP Indicator D1: its hardware and its LVGL layout
-  reterminal-d1001.yaml reTerminal D1001: its hardware and its LVGL layout
+hmi/                    the displays' firmware - one config, two boards
+  basil-hmi.yaml        everything both displays do: MQTT, state, every screen
+  hardware-indicator.yaml   SenseCAP Indicator D1: its board and its sizes
+  hardware-reterminal.yaml  reTerminal D1001: its board and its sizes
+  basil-capture-indicator.yaml   dashboard stub (picks indicator)
+  basil-capture-reterminal.yaml  dashboard stub (picks reterminal)
   secrets.example.yaml  wifi + mqtt secrets template
   basil_logo.png        the sprig in every banner
 tools/
@@ -295,82 +297,75 @@ shell command from anything you type, and blocks an update when tracked files
 have uncommitted changes. It is still one shared password on your LAN — don't
 forward the port.
 
-### 3. The displays: one shared package, two device files
+### 3. The displays (ESPHome)
 
-Both displays run the same firmware logic out of `hmi/basil-display.yaml`,
-an ESPHome package that each device file pulls in:
+Both displays run **one** config, `hmi/basil-hmi.yaml`. It holds everything a
+display does — the MQTT topics and their handlers, the state, `refresh_screen`
+and every screen's layout. The board comes from `hardware-${device}.yaml`,
+which it includes, and which the `device` substitution picks:
 
-```yaml
-packages:
-  basil_display: !include basil-display.yaml
+```bash
+esphome -s device indicator run hmi/basil-hmi.yaml
 ```
 
-That package holds everything a display *does* — the MQTT topics and their
-handlers, the state, `refresh_screen` and the rest of the screen logic. Each
-device file holds what is genuinely its own: the chip and the hardware wired to
-it, the `mqtt:` broker credentials (`!secret` is resolved against the folder of
-the file being built, so those stay next to that folder's `secrets.yaml`), the
-whole `lvgl:` widget tree at that panel's sizes and fonts, and a handful of
-substitutions the package asks for — `self_availability_topic`,
-`owns_result_sec`, `status_group_dy` and `footer_dy`.
-
-The widget trees stay per-device deliberately: 480x480 against 800x1280, with
-different fonts throughout, so sharing them would produce a worse file than the
-two there are. What they share instead is the *ids*. The package shows, hides
-and writes to widgets by name — `lbl_title`, `btn_undo`, `mode_bar`, `reticle`,
-`row_hist_0`..`4` and the rest — so those names have to match in both `lvgl:`
-blocks. Rename one in a device file and that device's build fails, which is the
-point: the mistake can't reach the other display.
-
-Because the two files are built from their folders in this repo, build them
-from a checkout (`esphome run hmi/indicator-d1.yaml`) rather than by
-pasting a single file into the ESPHome dashboard — the `!include` above is
-relative to the device file. If you do work from a dashboard with no checkout,
-swap the include for ESPHome's remote-package form, which fetches the same file
-from GitHub (the repo has to stay public, as it already does for the
-reTerminal's logo):
-
-```yaml
-packages:
-  basil_display:
-    url: https://github.com/sabourinj/Basil-Capture
-    files: [hmi/basil-display.yaml]
-    ref: main
+```bash
+esphome -s device reterminal run hmi/basil-hmi.yaml
 ```
 
-### 3a. SenseCAP Indicator D1 (ESPHome)
+The ESPHome **dashboard** has no way to pass `-s`, so there is a six-line stub
+for each board. Open `hmi/basil-capture-indicator.yaml` or
+`hmi/basil-capture-reterminal.yaml` there instead; each sets `device` and
+includes the real config. Nothing else belongs in them.
 
-1. Build `hmi/indicator-d1.yaml` from a checkout of this repo, so the
-   package next to it is found.
-2. Merge `hmi/secrets.example.yaml` into your ESPHome `secrets.yaml`
-   with real Wi-Fi + MQTT values (same broker/creds as the Pi).
-3. **First flash over USB-C** (the port on the *bottom* of the unit). After
-   that, updates go over the air.
+Before the first build, merge `hmi/secrets.example.yaml` into your ESPHome
+`secrets.yaml` with real Wi-Fi and MQTT values (the same broker and credentials
+as the Pi). Both boards share the one `hmi/secrets.yaml`.
 
-### 3b. Optional: reTerminal D1001 (8" display)
+**First flash over USB-C**, then OTA. On the Indicator that is the port on the
+*bottom* of the unit. The reTerminal needs ESPHome 2026.10 or newer (ESP32-P4,
+`esp32_hosted`, the `mipi_dsi` D1001 preset and the `gsl3670` touch driver).
 
-`hmi/reterminal-d1001.yaml` is the same status display at 8", for a
-station where the Indicator is too small. It speaks the same MQTT protocol, so
-it can run next to the Indicator or replace it, and the Pi needs no config
-change: it answers both displays' birth messages by default
-(`display_availability_topics` in `config.example.yaml`).
+#### What goes where
 
-1. Use ESPHome 2026.10 or newer (ESP32-P4, the `mipi_dsi` D1001 preset and the
-   `gsl3670` touch driver).
-2. Build `hmi/reterminal-d1001.yaml` with the same `secrets.yaml` values
-   as the Indicator, again from a checkout. The logo is
-   downloaded from this repo at compile time, so nothing needs copying next to
-   it, but the build needs network access and the repo has to stay public.
-3. Pick the orientation with the `rotation` substitution: `"0"` is portrait
-   (the panel's native orientation), `"90"` or `"270"` is landscape on the
-   included stand. The layout adapts to either.
-4. First flash over USB-C; afterwards OTA.
+`basil-hmi.yaml` is where you change what a display *does* — a new screen, a
+different topic, a button that behaves differently. Write it once and both
+displays get it. That is the whole point of the file: the two configs used to
+be maintained in lockstep by hand, every change written twice, until one edit
+landed on only one side and they drifted.
+
+`hardware-indicator.yaml` and `hardware-reterminal.yaml` hold only facts about
+a board: the chip, PSRAM, pins, buses, the display driver, backlight, touch,
+the fonts at that panel's sizes — and that board's **size profile**, which is
+every width, height, offset, radius and font slot the shared layout reads as a
+`${substitution}`. Both files define the same names at their own values, so
+the Indicator's screens stay 480x480 and the reTerminal's stay 800x1280.
+
+The size profile is the honest cost of one file. Rewriting the layout in
+percentages so it "just scales" would have thrown away a week of tuning both
+screens by eye on real hardware, so every number each display was tuned to is
+preserved instead, named for what it is (`banner_h`, `mode_seg_w`,
+`hist_label_w`, `font_title`) rather than derived from anything.
+
+The widget ids are the contract between the two halves: `basil-hmi.yaml`'s
+scripts show, hide and write to widgets by name, so a renamed id breaks the
+build.
+
+#### The reTerminal
+
+`hardware-reterminal.yaml` is the same status display at 8", for a station
+where the Indicator is too small. It can run next to the Indicator or replace
+it, and the Pi needs no config change: it answers both displays' birth
+messages by default (`display_availability_topics` in `config.example.yaml`).
+
+Pick the orientation with the `rotation` substitution: `"0"` is portrait (the
+panel's native orientation), `"90"` or `"270"` is landscape on the included
+stand. The layout adapts to either. If taps land in the wrong place after
+changing it, add a `transform:` to `touchscreen:`.
 
 Two hardware values come from community configs rather than Seeed's docs and
-are marked UNVERIFIED in the YAML: `engineering_sample: true` (try `false` if
+are marked UNVERIFIED in that file: `engineering_sample: true` (try `false` if
 the build or boot fails) and the IO-expander pins that power the LCD (check
-these if the backlight comes on but the panel stays black). If taps land in the
-wrong place after changing `rotation`, add a `transform:` to `touchscreen:`.
+these if the backlight comes on but the panel stays black).
 
 With two displays, the result-time slider on either one sets it for both: the
 reTerminal follows the retained `settings/result_sec` value. The Indicator
