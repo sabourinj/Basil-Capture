@@ -101,6 +101,26 @@ def branches():
     return sorted(names)
 
 
+def local_only():
+    """Branches that exist here but not on origin.
+
+    Usually the leftovers of a merged PR whose branch was deleted on GitHub.
+    They stay switchable - a branch made on the Pi would be unreachable
+    otherwise - but the page says which they are, so nobody waits for an
+    update that is never coming.
+    """
+    try:
+        here = {r.strip()[len("refs/heads/"):]
+                for r in git("for-each-ref", "--format=%(refname)",
+                             "refs/heads").splitlines() if r.strip()}
+        there = {r.strip()[len("refs/remotes/origin/"):]
+                 for r in git("for-each-ref", "--format=%(refname)",
+                              "refs/remotes/origin").splitlines() if r.strip()}
+    except CommandError:
+        return set()
+    return here - there
+
+
 def dirty():
     """Modified tracked files, which an update would fight over.
 
@@ -121,6 +141,7 @@ def state():
         info["when"] = git("log", "-1", "--format=%cr")
         info["dirty"] = dirty()
         info["branches"] = branches()
+        info["local_only"] = local_only()
         try:
             counts = git("rev-list", "--left-right", "--count",
                          "@{upstream}...HEAD").split()
@@ -131,6 +152,7 @@ def state():
     except CommandError as e:
         info["error"] = str(e)
         info.setdefault("branches", [])
+        info.setdefault("local_only", set())
     return info
 
 
@@ -261,7 +283,9 @@ def main_page(cfg, token, message=None, error=None):
 
     hidden = f"<input type=hidden name=token value='{html.escape(token)}'>"
     options = "".join(
-        f"<option{' selected' if b == st['branch'] else ''}>{html.escape(b)}</option>"
+        f"<option value='{html.escape(b)}'"
+        f"{' selected' if b == st['branch'] else ''}>{html.escape(b)}"
+        f"{' · local only' if b in st.get('local_only', ()) else ''}</option>"
         for b in st["branches"])
     out.append(f"<form class=card method=post action='/act'>{hidden}"
                f"<input type=hidden name=action value=checkout>"
