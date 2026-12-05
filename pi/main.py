@@ -17,6 +17,7 @@ import yaml
 from basil_capture.barcode_reader import BarcodeReader
 from basil_capture.grocy_client import GrocyClient, GrocyError
 from basil_capture.display import Display
+from basil_capture.scan_queue import ScanQueue, QueueFlusher
 
 
 def load_config(path):
@@ -91,6 +92,64 @@ def main():
 
     display.set_list_handler(add_to_list)
 
+    def print_label(product_id):
+        # Grocy hands the job to its own label-printer webhook, so a success
+        # here means Grocy accepted it, not that paper came out.
+        try:
+            grocy.print_label(product_id)
+        except Exception:
+            reader.beep("list_error")
+            raise
+        reader.beep("list")
+
+    display.set_print_handler(print_label)
+
+    def repeat(barcode, action, spoiled, amount):
+        # The +1 button on a result screen: one more of the same, with the
+        # action the original scan used rather than the mode set right now.
+        try:
+            if action == "open":
+                result = grocy.open_by_barcode(barcode, amount=amount)
+            else:
+                result = grocy.consume_by_barcode(barcode, amount=amount,
+                                                  spoiled=spoiled)
+        except Exception:
+            reader.beep("error")
+            raise
+        reader.beep("success")
+        return result
+
+    display.set_repeat_handler(repeat)
+
+    # Scans that never reached Grocy are kept on disk and replayed, so a wifi
+    # blip costs accuracy in the log rather than in stock. See scan_queue.py.
+    queue = ScanQueue(b.get("offline_queue_path", "scan_queue.jsonl"),
+                      max_items=b.get("offline_queue_max", 500))
+
+    def replay(item):
+        # Repeat what the scan was going to do, not just a consume: an
+        # "opened" scan made during an outage is still an open.
+        if item.get("action") == "open":
+            grocy.open_by_barcode(item["barcode"], amount=item.get("amount", 1))
+        else:
+            grocy.consume_by_barcode(item["barcode"],
+                                     amount=item.get("amount", 1),
+                                     spoiled=item.get("spoiled", False))
+
+    def on_synced(count, left):
+        item = "scan" if count == 1 else "scans"
+        print(f"Synced {count} queued {item} to Grocy ({left} left)")
+        display.publish_queue_depth(left)
+        display.show_notice("Synced", f"{count} queued {item}")
+        reader.beep("success")
+
+    flusher = QueueFlusher(queue, replay, on_synced=on_synced,
+                           interval=b.get("offline_queue_retry_sec", 30))
+    flusher.start()
+    # Publish the depth once at startup so Home Assistant shows a backlog
+    # carried over from a previous run, not just one created in this one.
+    display.publish_queue_depth(len(queue))
+
     reader.grab()
     reader.beep("ready")
     display.show_idle()
@@ -113,37 +172,80 @@ def main():
         while pending is not None:
             barcode, pending = pending, None
             print(f"Scanned: {barcode}")
+            # Read the mode per scan, like result_sec: a display can change it
+            # between any two scans.
+            mode = display.scan_mode
             if reader.is_rejected(barcode):
                 # e.g. a URL QR code. Never sent to Grocy, but still shown as an
                 # error so the scan doesn't look like it went unnoticed.
                 print("  rejected: matches reject_patterns", file=sys.stderr)
                 display.show_error("Not a product code")
                 reader.beep("rejected")
+            elif mode == "inventory":
+                # Inventory books nothing at all: it says what the item is and
+                # offers the shopping list and a label. Nothing is queued when
+                # it fails either - a lookup that didn't happen left no stock
+                # on the shelf to account for.
+                display.show_scanning(barcode)
+                try:
+                    product, stock, product_id = grocy.lookup_by_barcode(barcode)
+                    print(f"  looked up {product} ({stock} in stock)")
+                    display.show_found(product, stock, product_id=product_id)
+                    reader.beep("success")
+                except GrocyError as e:
+                    print(f"  lookup failed: {e}", file=sys.stderr)
+                    reader.beep("server_error" if e.server_side else "error")
+                    display.show_error(e.user_message)
             else:
                 # Show "Identifying product..." BEFORE the Grocy round-trip, not
                 # after. The consume POST plus the details GET can take a second
                 # or more, and without this the screen sits on "Ready to Scan"
                 # the whole time, so a scan looks like it did nothing.
+                action = "open" if mode == "opened" else "consume"
+                spoiled = g.get("spoil_on_consume", False) or mode == "discard"
+                amount = g["consume_amount"]
+                title = ("Opened" if action == "open"
+                         else "Discarded" if spoiled else "Consumed")
                 display.show_scanning(barcode)
                 try:
-                    (product, consumed, remaining, undo_id,
-                     product_id) = grocy.consume_by_barcode(
-                        barcode,
-                        amount=g["consume_amount"],
-                        spoiled=g.get("spoil_on_consume", False),
-                    )
-                    print(f"  consumed {consumed} x {product} ({remaining} remaining)"
-                          f" [transaction {undo_id}]")
+                    if action == "open":
+                        (product, consumed, remaining, undo_id,
+                         product_id) = grocy.open_by_barcode(barcode,
+                                                             amount=amount)
+                    else:
+                        (product, consumed, remaining, undo_id,
+                         product_id) = grocy.consume_by_barcode(
+                            barcode, amount=amount, spoiled=spoiled)
+                    print(f"  {title.lower()} {consumed} x {product}"
+                          f" ({remaining} remaining) [transaction {undo_id}]")
                     display.show_success(product, consumed, remaining,
                                          undo_id=undo_id,
-                                         product_id=product_id)
+                                         product_id=product_id,
+                                         title=title, barcode=barcode,
+                                         action=action, spoiled=spoiled,
+                                         unit=amount)
                     reader.beep("success")
+                    # Grocy just answered, so anything held back from an
+                    # earlier outage can go now instead of at the next tick.
+                    flusher.poke()
                 except GrocyError as e:
                     print(f"  error: {e}", file=sys.stderr)
-                    display.show_error(e.user_message)
                     # Distinct tones: "Grocy said no to this item" vs "Grocy
                     # is unreachable, it's not the item's fault".
                     reader.beep("server_error" if e.server_side else "error")
+                    if not e.server_side:
+                        display.show_error(e.user_message)
+                    else:
+                        # The item left the shelf whether or not the server
+                        # heard about it. Keep the scan instead of dropping it.
+                        depth = queue.add(barcode, amount=amount,
+                                          spoiled=spoiled, action=action)
+                        if depth is None:
+                            display.show_error("Queue full")
+                        else:
+                            print(f"  queued for retry ({depth} waiting)")
+                            display.publish_queue_depth(depth)
+                            display.show_queued(depth)
 
             # display.result_sec follows the Indicator's Settings slider, so it
             # is read fresh each time rather than once at startup. The Undo
@@ -158,6 +260,7 @@ def main():
     except KeyboardInterrupt:
         pass
     finally:
+        flusher.stop()
         reader.ungrab()
         display.close()
         print("\nStopped.")

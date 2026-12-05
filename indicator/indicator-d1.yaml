@@ -44,6 +44,15 @@ substitutions:
   undo_topic: basil/capture/undo
   list_topic: basil/capture/shopping_list
   result_sec_topic: basil/capture/settings/result_sec
+  # What a scan does: consume (default), opened or discard. Retained, so
+  # both displays and the Pi always agree on it.
+  scan_mode_topic: basil/capture/settings/scan_mode
+  # Token a result screen sends back when +1 is tapped, asking the Pi
+  # for one more of the same. Never retained: it is an action.
+  repeat_topic: basil/capture/repeat
+  print_topic: basil/capture/print_label
+  # Pi -> displays, retained: the rows of the Recent page.
+  history_topic: basil/capture/history
   # Pi -> Indicator, NOT retained: "my scanner is open". Ends Starting Up.
   ready_topic: basil/capture/ready
   # --- Basil brand palette (matched to the app) ---
@@ -52,6 +61,7 @@ substitutions:
   color_success: "0x6FB06B"   # Basil mint-forward green (readable on dark)
   color_error: "0xC0392B"     # error red
   color_scanning: "0x8E6C88"  # muted purple-lavender for "looking up"
+  color_queued: "0xC98A2C"    # amber: saved to the Pi's queue, not yet in Grocy
   color_bracket: "0xC9B8C4"   # scanner reticle lavender-grey
   color_text: "0xFFFFFF"      # primary white text
   color_text_dim: "0xC9B8C4"  # secondary lavender-grey text (dark bgs only)
@@ -173,11 +183,13 @@ font:
   # time (first build downloads the font; ESPHome caches it afterwards). Only
   # the glyphs we draw are kept, so it costs almost nothing in flash.
   #   e8b8 = settings (gear)    e166 = undo    e854 = add_shopping_cart
+  #   e8b3 = history (Recent)    e8ad = print (label)
   - file: "gfonts://Material+Symbols+Outlined"
     id: font_icons
     size: 32
     bpp: 4
-    glyphs: ["\U0000e8b8", "\U0000e166", "\U0000e854"]
+    glyphs: ["\U0000e8b8", "\U0000e166", "\U0000e854", "\U0000e8b3",
+             "\U0000e8ad"]
 
 ota:
   - platform: esphome
@@ -220,6 +232,31 @@ mqtt:
           - script.execute: screen_sleep
 
   on_json_message:
+    # Recent transactions, retained, newest first.
+    - topic: ${history_topic}
+      then:
+        - lambda: |-
+            id(hist_id_0) = std::string(x["items"][0]["id"] | "");
+            id(hist_id_1) = std::string(x["items"][1]["id"] | "");
+            id(hist_id_2) = std::string(x["items"][2]["id"] | "");
+            id(hist_id_3) = std::string(x["items"][3]["id"] | "");
+            id(hist_id_4) = std::string(x["items"][4]["id"] | "");
+        - lvgl.label.update:
+            id: lbl_hist_0
+            text: !lambda 'return std::string(x["items"][0]["name"] | "");'
+        - lvgl.label.update:
+            id: lbl_hist_1
+            text: !lambda 'return std::string(x["items"][1]["name"] | "");'
+        - lvgl.label.update:
+            id: lbl_hist_2
+            text: !lambda 'return std::string(x["items"][2]["name"] | "");'
+        - lvgl.label.update:
+            id: lbl_hist_3
+            text: !lambda 'return std::string(x["items"][3]["name"] | "");'
+        - lvgl.label.update:
+            id: lbl_hist_4
+            text: !lambda 'return std::string(x["items"][4]["name"] | "");'
+        - script.execute: sync_history
     - topic: basil/capture/status
       then:
         # Update all three values first, THEN redraw once - so the color and
@@ -254,6 +291,16 @@ mqtt:
         - text_sensor.template.publish:
             id: scan_list_id
             state: !lambda 'return std::string(x["list_id"] | "");'
+        # Token for the +1 button ("" hides it). The Pi checks it, so a tap
+        # from a screen that has already been replaced is simply ignored.
+        - text_sensor.template.publish:
+            id: scan_repeat_id
+            state: !lambda 'return std::string(x["repeat_id"] | "");'
+        # Grocy product id for the print button ("" hides it). Only Inventory
+        # results carry one - nothing else offers a label.
+        - text_sensor.template.publish:
+            id: scan_print_id
+            state: !lambda 'return std::string(x["print_id"] | "");'
         # How long the Pi will leave this screen up. 0 on screens that don't
         # time out, which is what hides the countdown bar.
         - lambda: 'id(result_ms) = x["timeout_ms"] | 0;'
@@ -280,12 +327,28 @@ mqtt:
             condition:
               lambda: |-
                 return (!id(scan_undo_id).state.empty() ||
-                        !id(scan_list_id).state.empty()) && id(result_ms) > 0;
+                        !id(scan_list_id).state.empty() ||
+                        !id(scan_repeat_id).state.empty()) && id(result_ms) > 0;
             then:
               - script.execute: undo_expire
         - script.execute: screen_sleep
 
   on_message:
+    # Scan mode, set from either display. Retained, so this also restores the
+    # mode on reconnect after the Pi or the broker restarts.
+    - topic: ${scan_mode_topic}
+      then:
+        - lambda: |-
+            int i;
+            if      (x == "consume")   i = 0;
+            else if (x == "opened")    i = 1;
+            else if (x == "discard")   i = 2;
+            else if (x == "inventory") i = 3;
+            else return;            // unknown value: keep what we have
+            if (i == id(scan_mode_idx)) return;
+            id(scan_mode_idx) = i;
+            ESP_LOGI("basil", "Scan mode is now %s", x.c_str());
+        - script.execute: sync_mode_widget
     - topic: basil/capture/availability
       then:
         - lambda: |-
@@ -369,6 +432,31 @@ globals:
     type: int
     restore_value: yes
     initial_value: "2"
+  # Scan mode as an index: 0=consume 1=opened 2=discard. NOT kept in flash:
+  # discard mode is sticky and destructive, so a power cycle should land back
+  # on plain consume rather than silently resuming it. A retained MQTT value
+  # still restores it when one exists.
+  - id: scan_mode_idx
+    type: int
+    restore_value: no
+    initial_value: "0"
+  # Transaction id behind each Recent row, filled from the retained
+  # history message. Empty means the row is hidden.
+  - id: hist_id_0
+    type: std::string
+    restore_value: no
+  - id: hist_id_1
+    type: std::string
+    restore_value: no
+  - id: hist_id_2
+    type: std::string
+    restore_value: no
+  - id: hist_id_3
+    type: std::string
+    restore_value: no
+  - id: hist_id_4
+    type: std::string
+    restore_value: no
 
 text_sensor:
   - platform: template
@@ -383,6 +471,10 @@ text_sensor:
     id: scan_undo_id
   - platform: template
     id: scan_list_id
+  - platform: template
+    id: scan_repeat_id
+  - platform: template
+    id: scan_print_id
 
 # --- Display stack ----------------------------------------------------------
 i2c:
@@ -530,6 +622,33 @@ lvgl:
                               align: CENTER
                               text_color: ${color_text}
                               text_font: font_icons
+                    # Recent, idle only: the last 5 transactions, each one
+                    # still undoable. It sits in the cart's slot (x 332-388, a
+                    # 24 px gap from the gear, the same spacing as undo/cart):
+                    # the cart is only up on a success, where this is hidden.
+                    - button:
+                        id: btn_recent
+                        hidden: true
+                        align: RIGHT_MID
+                        x: -92
+                        width: 56
+                        height: 56
+                        radius: 28
+                        bg_opa: TRANSP
+                        border_width: 0
+                        shadow_width: 0
+                        on_click:
+                          then:
+                            - lvgl.page.show: history_page
+                            # The timer Settings uses, so Recent can't be left
+                            # up on the shelf either.
+                            - script.execute: settings_autoclose
+                        widgets:
+                          - label:
+                              text: "\U0000e8b3"   # history
+                              align: CENTER
+                              text_color: ${color_text}
+                              text_font: font_icons
                     - button:
                         id: btn_undo
                         hidden: true
@@ -552,9 +671,65 @@ lvgl:
                             - lambda: |-
                                 lv_obj_add_flag(id(btn_undo), LV_OBJ_FLAG_HIDDEN);
                                 lv_obj_add_flag(id(btn_list), LV_OBJ_FLAG_HIDDEN);
+                                lv_obj_add_flag(id(btn_repeat), LV_OBJ_FLAG_HIDDEN);
                         widgets:
                           - label:
                               text: "\U0000e166"   # undo
+                              align: CENTER
+                              text_color: ${color_text}
+                              text_font: font_icons
+                    # +1: one more of what was just scanned, without
+                    # rescanning it. Spans x 252-308, a 24 px gap from the cart at 332-388.
+                    - button:
+                        id: btn_repeat
+                        hidden: true
+                        align: RIGHT_MID
+                        x: -172
+                        width: 56
+                        height: 56
+                        radius: 28
+                        bg_opa: TRANSP
+                        border_width: 0
+                        shadow_width: 0
+                        on_click:
+                          then:
+                            - mqtt.publish:
+                                topic: ${repeat_topic}
+                                payload: !lambda 'return id(scan_repeat_id).state;'
+                        widgets:
+                          - label:
+                              text: "+1"
+                              align: CENTER
+                              text_color: ${color_text}
+                              text_font: font_bold_28
+                    # Print this product's label. Inventory results only, so
+                    # it borrows the +1 slot (x 252-308): +1 is offered on a
+                    # success, and a lookup is not one.
+                    - button:
+                        id: btn_print
+                        hidden: true
+                        align: RIGHT_MID
+                        x: -172
+                        width: 56
+                        height: 56
+                        radius: 28
+                        bg_opa: TRANSP
+                        border_width: 0
+                        shadow_width: 0
+                        on_click:
+                          then:
+                            - mqtt.publish:
+                                topic: ${print_topic}
+                                payload: !lambda 'return id(scan_print_id).state;'
+                            # One label per tap: the Pi answers with a screen
+                            # of its own, but hiding now is what stops a
+                            # double tap printing two.
+                            - lambda: |-
+                                lv_obj_add_flag(id(btn_print), LV_OBJ_FLAG_HIDDEN);
+                                lv_obj_add_flag(id(btn_list), LV_OBJ_FLAG_HIDDEN);
+                        widgets:
+                          - label:
+                              text: "\U0000e8ad"   # print
                               align: CENTER
                               text_color: ${color_text}
                               text_font: font_icons
@@ -585,6 +760,7 @@ lvgl:
                             - lambda: |-
                                 lv_obj_add_flag(id(btn_list), LV_OBJ_FLAG_HIDDEN);
                                 lv_obj_add_flag(id(btn_undo), LV_OBJ_FLAG_HIDDEN);
+                                lv_obj_add_flag(id(btn_repeat), LV_OBJ_FLAG_HIDDEN);
                         widgets:
                           - label:
                               text: "\U0000e854"   # add_shopping_cart
@@ -821,6 +997,136 @@ lvgl:
                   bg_opa: COVER
                   border_width: 0
                   pad_all: 0
+              # Scan mode, idle only. Three segments in one bar - what a
+              # scan DOES to stock - with Consume the primary one: it is the
+              # only segment filled in plain white, and the two that change
+              # the outcome carry their own colors when chosen.
+              # At the bottom of the screen, where the Basil app keeps it, and
+              # a thumb reaches it without covering the reticle. It sits in the
+              # footer's slot (y 416-464, brackets end at 369): the footer only
+              # has text to show when the Pi or the broker is away, and the
+              # selector is hidden in both of those states.
+              # The bar spans x 22-322; Inventory sits apart at x 340-468,
+              # because it books nothing at all and belongs to a different
+              # question than the other three.
+              - obj:
+                  id: mode_bar
+                  hidden: true
+                  align: BOTTOM_MID
+                  x: -68
+                  y: -16
+                  width: 300
+                  height: 48
+                  radius: 24
+                  bg_color: ${color_bg_dark}
+                  bg_opa: COVER
+                  border_width: 0
+                  pad_all: 0
+                  scrollable: false
+                  widgets:
+                    - button:
+                        id: btn_mode_0
+                        align: LEFT_MID
+                        width: 100
+                        height: 48
+                        radius: 24
+                        bg_color: ${color_text}
+                        bg_opa: TRANSP
+                        border_width: 0
+                        shadow_width: 0
+                        on_click:
+                          then:
+                            - lambda: 'id(scan_mode_idx) = 0;'
+                            - script.execute: sync_mode_widget
+                            - mqtt.publish:
+                                topic: ${scan_mode_topic}
+                                payload: "consume"
+                                retain: true
+                        widgets:
+                          - label:
+                              id: lbl_mode_0
+                              text: "Consume"
+                              align: CENTER
+                              text_color: ${color_text_dim}
+                              text_font: montserrat_16
+                    - button:
+                        id: btn_mode_1
+                        align: CENTER
+                        width: 100
+                        height: 48
+                        radius: 24
+                        bg_color: ${color_text}
+                        bg_opa: TRANSP
+                        border_width: 0
+                        shadow_width: 0
+                        on_click:
+                          then:
+                            - lambda: 'id(scan_mode_idx) = 1;'
+                            - script.execute: sync_mode_widget
+                            - mqtt.publish:
+                                topic: ${scan_mode_topic}
+                                payload: "opened"
+                                retain: true
+                        widgets:
+                          - label:
+                              id: lbl_mode_1
+                              text: "Opened"
+                              align: CENTER
+                              text_color: ${color_text_dim}
+                              text_font: montserrat_16
+                    - button:
+                        id: btn_mode_2
+                        align: RIGHT_MID
+                        width: 100
+                        height: 48
+                        radius: 24
+                        bg_color: ${color_text}
+                        bg_opa: TRANSP
+                        border_width: 0
+                        shadow_width: 0
+                        on_click:
+                          then:
+                            - lambda: 'id(scan_mode_idx) = 2;'
+                            - script.execute: sync_mode_widget
+                            - mqtt.publish:
+                                topic: ${scan_mode_topic}
+                                payload: "discard"
+                                retain: true
+                        widgets:
+                          - label:
+                              id: lbl_mode_2
+                              text: "Discard"
+                              align: CENTER
+                              text_color: ${color_text_dim}
+                              text_font: montserrat_16
+              - button:
+                  id: btn_inventory
+                  hidden: true
+                  align: BOTTOM_MID
+                  x: 164
+                  y: -16
+                  width: 128
+                  height: 48
+                  radius: 24
+                  bg_color: ${color_bg_dark}
+                  bg_opa: COVER
+                  border_width: 0
+                  shadow_width: 0
+                  on_click:
+                    then:
+                      - lambda: 'id(scan_mode_idx) = 3;'
+                      - script.execute: sync_mode_widget
+                      - mqtt.publish:
+                          topic: ${scan_mode_topic}
+                          payload: "inventory"
+                          retain: true
+                  widgets:
+                    - label:
+                        id: lbl_inventory
+                        text: "Inventory"
+                        align: CENTER
+                        text_color: ${color_text_dim}
+                        text_font: montserrat_16
               - label:
                   id: lbl_footer
                   text: "connecting..."
@@ -866,23 +1172,25 @@ lvgl:
                   src: basil_leaf
                   x: 128
                   align: LEFT_MID
-        - label:
-            text: "Settings"
-            align: TOP_MID
-            y: 88
-            text_color: ${color_text}
-            text_font: font_bold_28
+              # The page name rides in the banner, opposite the wordmark,
+              # so the body below is nothing but content.
+              - label:
+                  text: "Settings"
+                  x: -24
+                  align: RIGHT_MID
+                  text_color: ${color_text_dim}
+                  text_font: montserrat_28
         - label:
             text: "Result display timeout"
             align: TOP_MID
-            y: 140
+            y: 116
             text_color: ${color_text_dim}
             text_font: montserrat_20
         - label:
             id: lbl_setting_value
             text: "5 s"
             align: TOP_MID
-            y: 168
+            y: 144
             text_color: ${color_text}
             text_font: montserrat_28
         # 2-10 s in 1 s steps, matching the Basil app's Auto-Reset Delay slider.
@@ -890,7 +1198,7 @@ lvgl:
         - slider:
             id: settings_slider
             align: TOP_MID
-            y: 212
+            y: 188
             width: 360
             height: 24
             min_value: 2
@@ -919,14 +1227,14 @@ lvgl:
         - label:
             text: "Screen backlight timeout"
             align: TOP_MID
-            y: 260
+            y: 236
             text_color: ${color_text_dim}
             text_font: montserrat_20
         - label:
             id: lbl_timeout_value
             text: "1 min"
             align: TOP_MID
-            y: 288
+            y: 264
             text_color: ${color_text}
             text_font: montserrat_28
         # Seven presets (15 s, 30 s, 1 min, 2 min, 5 min, 10 min, Never); the
@@ -934,7 +1242,7 @@ lvgl:
         - slider:
             id: timeout_slider
             align: TOP_MID
-            y: 332
+            y: 308
             width: 360
             height: 24
             min_value: 0
@@ -961,11 +1269,334 @@ lvgl:
                 - lambda: 'id(screen_timeout_idx) = (int) x;'
                 # Restart the countdown so the new timeout applies right away.
                 - script.execute: screen_sleep
+        # Done alone now that Recent has its own icon in the header.
         - button:
             id: btn_settings_done
             align: BOTTOM_MID
+            x: 0
             y: -28
-            width: 200
+            width: 190
+            height: 56
+            radius: 28
+            bg_color: ${color_text}
+            bg_opa: COVER
+            border_width: 0
+            shadow_width: 0
+            on_click:
+              then:
+                - lvgl.page.show: main_page
+            widgets:
+              - label:
+                  text: "Done"
+                  align: CENTER
+                  text_color: ${color_badge_text}
+                  text_font: montserrat_28
+
+    # --- Recent page ----------------------------------------------------------
+    # The last 5 transactions the Pi booked, newest first, each undoable long
+    # after its result screen has gone. Rows are fixed widgets filled from a
+    # retained MQTT message, not built at runtime: LVGL has no list to rebuild
+    # and the layout can't surprise us.
+    - id: history_page
+      bg_color: ${color_bg}
+      bg_opa: COVER
+      widgets:
+        - obj:
+            align: TOP_MID
+            width: 100%
+            height: 72
+            radius: 0
+            bg_color: ${color_bg_dark}
+            bg_opa: COVER
+            border_width: 0
+            pad_all: 0
+            scrollable: false
+            widgets:
+              - label:
+                  text: "Basil"
+                  x: 24
+                  align: LEFT_MID
+                  text_color: ${color_text}
+                  text_font: montserrat_28
+              - image:
+                  src: basil_leaf
+                  x: 128
+                  align: LEFT_MID
+              # The page name rides in the banner, opposite the wordmark,
+              # so the body below is nothing but content.
+              - label:
+                  text: "Recent"
+                  x: -24
+                  align: RIGHT_MID
+                  text_color: ${color_text_dim}
+                  text_font: montserrat_28
+        - obj:
+            align: TOP_MID
+            y: 96
+            width: 92%
+            height: SIZE_CONTENT
+            bg_opa: TRANSP
+            border_width: 0
+            pad_all: 16
+            scrollable: false
+            layout:
+              type: flex
+              flex_flow: column
+              flex_align_main: center
+              flex_align_cross: center
+              # A column flex has ONE track as wide as its widest child, and
+              # the track itself is placed START unless told otherwise - so
+              # with every row hidden the empty note alone shrank the track
+              # and sat against the left edge. The rows are width:100%,
+              # which is why the page only looked wrong when it was empty.
+              flex_align_track: center
+              pad_row: 6
+            widgets:
+              - obj:
+                  id: row_hist_0
+                  hidden: true
+                  width: 100%
+                  height: 44
+                  bg_opa: TRANSP
+                  border_width: 0
+                  pad_all: 0
+                  scrollable: false
+                  widgets:
+                    - label:
+                        id: lbl_hist_0
+                        text: ""
+                        align: LEFT_MID
+                        width: 71%
+                        # One line of montserrat_20 tall. DOT truncates when the text
+                        # runs out of HEIGHT, so a label free to grow downwards
+                        # wrapped onto a second line instead of ever dotting.
+                        height: 30
+                        long_mode: DOT
+                        text_color: ${color_text}
+                        text_font: montserrat_20
+                    - button:
+                        id: btn_hist_0
+                        align: RIGHT_MID
+                        width: 96
+                        height: 40
+                        radius: 20
+                        bg_color: ${color_text}
+                        bg_opa: COVER
+                        border_width: 0
+                        shadow_width: 0
+                        on_click:
+                          then:
+                            # The Pi only accepts ids it published itself, so
+                            # a tap on a row it has already forgotten is a
+                            # no-op rather than a stray undo.
+                            - mqtt.publish:
+                                topic: ${undo_topic}
+                                payload: !lambda 'return id(hist_id_0);'
+                            - lvgl.page.show: main_page
+                        widgets:
+                          - label:
+                              text: "Undo"
+                              align: CENTER
+                              text_color: ${color_bg}
+                              text_font: montserrat_20
+              - obj:
+                  id: row_hist_1
+                  hidden: true
+                  width: 100%
+                  height: 44
+                  bg_opa: TRANSP
+                  border_width: 0
+                  pad_all: 0
+                  scrollable: false
+                  widgets:
+                    - label:
+                        id: lbl_hist_1
+                        text: ""
+                        align: LEFT_MID
+                        width: 71%
+                        # One line of montserrat_20 tall. DOT truncates when the text
+                        # runs out of HEIGHT, so a label free to grow downwards
+                        # wrapped onto a second line instead of ever dotting.
+                        height: 30
+                        long_mode: DOT
+                        text_color: ${color_text}
+                        text_font: montserrat_20
+                    - button:
+                        id: btn_hist_1
+                        align: RIGHT_MID
+                        width: 96
+                        height: 40
+                        radius: 20
+                        bg_color: ${color_text}
+                        bg_opa: COVER
+                        border_width: 0
+                        shadow_width: 0
+                        on_click:
+                          then:
+                            # The Pi only accepts ids it published itself, so
+                            # a tap on a row it has already forgotten is a
+                            # no-op rather than a stray undo.
+                            - mqtt.publish:
+                                topic: ${undo_topic}
+                                payload: !lambda 'return id(hist_id_1);'
+                            - lvgl.page.show: main_page
+                        widgets:
+                          - label:
+                              text: "Undo"
+                              align: CENTER
+                              text_color: ${color_bg}
+                              text_font: montserrat_20
+              - obj:
+                  id: row_hist_2
+                  hidden: true
+                  width: 100%
+                  height: 44
+                  bg_opa: TRANSP
+                  border_width: 0
+                  pad_all: 0
+                  scrollable: false
+                  widgets:
+                    - label:
+                        id: lbl_hist_2
+                        text: ""
+                        align: LEFT_MID
+                        width: 71%
+                        # One line of montserrat_20 tall. DOT truncates when the text
+                        # runs out of HEIGHT, so a label free to grow downwards
+                        # wrapped onto a second line instead of ever dotting.
+                        height: 30
+                        long_mode: DOT
+                        text_color: ${color_text}
+                        text_font: montserrat_20
+                    - button:
+                        id: btn_hist_2
+                        align: RIGHT_MID
+                        width: 96
+                        height: 40
+                        radius: 20
+                        bg_color: ${color_text}
+                        bg_opa: COVER
+                        border_width: 0
+                        shadow_width: 0
+                        on_click:
+                          then:
+                            # The Pi only accepts ids it published itself, so
+                            # a tap on a row it has already forgotten is a
+                            # no-op rather than a stray undo.
+                            - mqtt.publish:
+                                topic: ${undo_topic}
+                                payload: !lambda 'return id(hist_id_2);'
+                            - lvgl.page.show: main_page
+                        widgets:
+                          - label:
+                              text: "Undo"
+                              align: CENTER
+                              text_color: ${color_bg}
+                              text_font: montserrat_20
+              - obj:
+                  id: row_hist_3
+                  hidden: true
+                  width: 100%
+                  height: 44
+                  bg_opa: TRANSP
+                  border_width: 0
+                  pad_all: 0
+                  scrollable: false
+                  widgets:
+                    - label:
+                        id: lbl_hist_3
+                        text: ""
+                        align: LEFT_MID
+                        width: 71%
+                        # One line of montserrat_20 tall. DOT truncates when the text
+                        # runs out of HEIGHT, so a label free to grow downwards
+                        # wrapped onto a second line instead of ever dotting.
+                        height: 30
+                        long_mode: DOT
+                        text_color: ${color_text}
+                        text_font: montserrat_20
+                    - button:
+                        id: btn_hist_3
+                        align: RIGHT_MID
+                        width: 96
+                        height: 40
+                        radius: 20
+                        bg_color: ${color_text}
+                        bg_opa: COVER
+                        border_width: 0
+                        shadow_width: 0
+                        on_click:
+                          then:
+                            # The Pi only accepts ids it published itself, so
+                            # a tap on a row it has already forgotten is a
+                            # no-op rather than a stray undo.
+                            - mqtt.publish:
+                                topic: ${undo_topic}
+                                payload: !lambda 'return id(hist_id_3);'
+                            - lvgl.page.show: main_page
+                        widgets:
+                          - label:
+                              text: "Undo"
+                              align: CENTER
+                              text_color: ${color_bg}
+                              text_font: montserrat_20
+              - obj:
+                  id: row_hist_4
+                  hidden: true
+                  width: 100%
+                  height: 44
+                  bg_opa: TRANSP
+                  border_width: 0
+                  pad_all: 0
+                  scrollable: false
+                  widgets:
+                    - label:
+                        id: lbl_hist_4
+                        text: ""
+                        align: LEFT_MID
+                        width: 71%
+                        # One line of montserrat_20 tall. DOT truncates when the text
+                        # runs out of HEIGHT, so a label free to grow downwards
+                        # wrapped onto a second line instead of ever dotting.
+                        height: 30
+                        long_mode: DOT
+                        text_color: ${color_text}
+                        text_font: montserrat_20
+                    - button:
+                        id: btn_hist_4
+                        align: RIGHT_MID
+                        width: 96
+                        height: 40
+                        radius: 20
+                        bg_color: ${color_text}
+                        bg_opa: COVER
+                        border_width: 0
+                        shadow_width: 0
+                        on_click:
+                          then:
+                            # The Pi only accepts ids it published itself, so
+                            # a tap on a row it has already forgotten is a
+                            # no-op rather than a stray undo.
+                            - mqtt.publish:
+                                topic: ${undo_topic}
+                                payload: !lambda 'return id(hist_id_4);'
+                            - lvgl.page.show: main_page
+                        widgets:
+                          - label:
+                              text: "Undo"
+                              align: CENTER
+                              text_color: ${color_bg}
+                              text_font: montserrat_20
+              - label:
+                  id: lbl_hist_empty
+                  text: "Nothing to undo yet"
+                  text_color: ${color_text_dim}
+                  text_font: montserrat_20
+        # The only button on this page, so it sits in the middle.
+        - button:
+            align: BOTTOM_MID
+            y: -28
+            width: 190
             height: 56
             radius: 28
             bg_color: ${color_text}
@@ -1005,13 +1636,27 @@ script:
           // (a success the Pi can undo) - never both, and nothing while
           // scanning, on errors, or while the Pi is offline. The cart button
           // to its left only ever appears on a success, next to Undo.
-          auto set_header_buttons = [](bool settings, bool undo, bool list) {
+          auto set_header_buttons = [](bool settings, bool undo, bool list,
+                                       bool repeat, bool print_label) {
             if (settings) lv_obj_clear_flag(id(btn_settings), LV_OBJ_FLAG_HIDDEN);
             else          lv_obj_add_flag(id(btn_settings), LV_OBJ_FLAG_HIDDEN);
+            // Recent rides with the gear: both are idle-only.
+            if (settings) lv_obj_clear_flag(id(btn_recent), LV_OBJ_FLAG_HIDDEN);
+            else          lv_obj_add_flag(id(btn_recent), LV_OBJ_FLAG_HIDDEN);
+            // The mode selector (at the bottom of the screen, not up
+            // here) is offered exactly when Settings is: on idle.
+            if (settings) lv_obj_clear_flag(id(mode_bar), LV_OBJ_FLAG_HIDDEN);
+            else          lv_obj_add_flag(id(mode_bar), LV_OBJ_FLAG_HIDDEN);
+            if (settings) lv_obj_clear_flag(id(btn_inventory), LV_OBJ_FLAG_HIDDEN);
+            else          lv_obj_add_flag(id(btn_inventory), LV_OBJ_FLAG_HIDDEN);
             if (undo)     lv_obj_clear_flag(id(btn_undo), LV_OBJ_FLAG_HIDDEN);
             else          lv_obj_add_flag(id(btn_undo), LV_OBJ_FLAG_HIDDEN);
             if (list)     lv_obj_clear_flag(id(btn_list), LV_OBJ_FLAG_HIDDEN);
             else          lv_obj_add_flag(id(btn_list), LV_OBJ_FLAG_HIDDEN);
+            if (repeat)   lv_obj_clear_flag(id(btn_repeat), LV_OBJ_FLAG_HIDDEN);
+            else          lv_obj_add_flag(id(btn_repeat), LV_OBJ_FLAG_HIDDEN);
+            if (print_label) lv_obj_clear_flag(id(btn_print), LV_OBJ_FLAG_HIDDEN);
+            else             lv_obj_add_flag(id(btn_print), LV_OBJ_FLAG_HIDDEN);
           };
 
           // Helper: re-assert alignment after every text change. LVGL positions
@@ -1070,7 +1715,7 @@ script:
           if (id(starting_up)) {
             lv_obj_set_style_bg_color(id(bg_panel), lv_color_hex(${color_bg}), 0);
             set_brackets(false);
-            set_header_buttons(false, false, false);
+            set_header_buttons(false, false, false, false, false);
             lv_label_set_text(id(lbl_title), "Starting Up");
             lv_label_set_text(id(lbl_body), "");
             lv_obj_add_flag(id(lbl_body), LV_OBJ_FLAG_HIDDEN);
@@ -1088,7 +1733,7 @@ script:
           if (!id(broker_up)) {
             lv_obj_set_style_bg_color(id(bg_panel), lv_color_hex(${color_bg_dark}), 0);
             set_brackets(false);
-            set_header_buttons(false, false, false);
+            set_header_buttons(false, false, false, false, false);
             lv_label_set_text(id(lbl_title), "Basil Capture");
             lv_label_set_text(id(lbl_body), "offline");
             lv_obj_clear_flag(id(lbl_body), LV_OBJ_FLAG_HIDDEN);
@@ -1104,7 +1749,7 @@ script:
           if (!id(pi_online)) {
             lv_obj_set_style_bg_color(id(bg_panel), lv_color_hex(${color_bg_dark}), 0);
             set_brackets(false);
-            set_header_buttons(false, false, false);
+            set_header_buttons(false, false, false, false, false);
             lv_label_set_text(id(lbl_title), "Basil Capture");
             lv_label_set_text(id(lbl_body), "offline");
             lv_obj_clear_flag(id(lbl_body), LV_OBJ_FLAG_HIDDEN);
@@ -1125,8 +1770,11 @@ script:
           if (s == "idle" || s.empty()) {
             lv_obj_set_style_bg_color(id(bg_panel), lv_color_hex(${color_bg}), 0);
             set_brackets(true);
-            set_header_buttons(true, false, false);
+            set_header_buttons(true, false, false, false, false);
             lv_label_set_text(id(lbl_title), "Ready to Scan");
+            // Deliberately ignores the body the Pi sends with idle (it words
+            // it per scan mode): this screen stays put, as it does in the
+            // Basil app, and the mode pill is what shows the mode.
             // Hidden, not just emptied: an empty label is still a full line tall
             // in the flex column, which would push the title off-center.
             lv_label_set_text(id(lbl_body), "");
@@ -1145,14 +1793,23 @@ script:
           if      (s == "success")  color = ${color_success};
           else if (s == "error")    color = ${color_error};
           else if (s == "scanning") color = ${color_scanning};
+          else if (s == "queued")   color = ${color_queued};
+          // A lookup changed nothing, so it gets the neutral header color
+          // rather than the green that means "booked".
+          else if (s == "found")    color = ${color_bg_dark};
 
           ESP_LOGI("basil", "render: %s | title='%s' badge='%s'",
                    s.c_str(), title.c_str(), badge.c_str());
           lv_obj_set_style_bg_color(id(bg_panel), lv_color_hex(color), 0);
           set_brackets(false);
+          // "found" is Inventory's result: nothing was booked, so there is
+          // nothing to undo or repeat - just the cart and the label.
+          bool result_with_list = (s == "success" || s == "found");
           set_header_buttons(false,
                              s == "success" && !id(scan_undo_id).state.empty(),
-                             s == "success" && !id(scan_list_id).state.empty());
+                             result_with_list && !id(scan_list_id).state.empty(),
+                             s == "success" && !id(scan_repeat_id).state.empty(),
+                             s == "found" && !id(scan_print_id).state.empty());
           // Every optional row is hidden when empty rather than just blanked.
           // An empty label still occupies a full line in a flex column, which
           // would push the title off-center - "scanning" sends no body at all,
@@ -1201,11 +1858,29 @@ script:
                   lambda: |-
                     std::string s = id(scan_status).state;
                     bool active = id(pi_online) && id(broker_up) &&
-                        (s == "scanning" || s == "success" || s == "error");
+                        (s == "scanning" || s == "success" ||
+                         s == "error" || s == "queued" || s == "found");
                     // Stay lit while starting up so it's clear the unit is alive.
                     return !active && !id(starting_up);
                 then:
                   - light.turn_off: backlight
+                  # A dark screen ends the session, so the mode goes back to
+                  # Consume. Opened and Discard are sticky and change what a
+                  # scan does to stock; whoever walks up next should not
+                  # inherit one from whoever was here before. Retained, so
+                  # the Pi and the other display follow.
+                  - if:
+                      condition:
+                        lambda: 'return id(scan_mode_idx) != 0;'
+                      then:
+                        - lambda: |-
+                            ESP_LOGI("basil", "Screen asleep: scan mode back to consume");
+                            id(scan_mode_idx) = 0;
+                        - script.execute: sync_mode_widget
+                        - mqtt.publish:
+                            topic: ${scan_mode_topic}
+                            payload: "consume"
+                            retain: true
 
   # Hide the Undo and cart buttons when the result's countdown ends.
   # mode: restart so a newer scan's countdown replaces an older one.
@@ -1216,6 +1891,8 @@ script:
       - lambda: |-
           lv_obj_add_flag(id(btn_undo), LV_OBJ_FLAG_HIDDEN);
           lv_obj_add_flag(id(btn_list), LV_OBJ_FLAG_HIDDEN);
+          lv_obj_add_flag(id(btn_repeat), LV_OBJ_FLAG_HIDDEN);
+          lv_obj_add_flag(id(btn_print), LV_OBJ_FLAG_HIDDEN);
 
   # Give the Pi `startup_grace` to check in after we connect. If it hasn't by
   # then, drop out of Starting Up so the real offline screen shows.
@@ -1234,6 +1911,62 @@ script:
             - script.execute: screen_sleep
 
   # Leave the Settings page after 30 s without touching a slider.
+  # Repaint the mode pill from scan_mode_idx. Called after a tap and after a
+  # retained value arrives from the broker, so the two can't drift apart.
+  # Show a Recent row only where the Pi gave us an id.
+  - id: sync_history
+    then:
+      - lambda: |-
+          lv_obj_t* rows[] = {id(row_hist_0), id(row_hist_1), id(row_hist_2), id(row_hist_3), id(row_hist_4)};
+          std::string* ids[] = {&id(hist_id_0), &id(hist_id_1), &id(hist_id_2), &id(hist_id_3), &id(hist_id_4)};
+          bool any = false;
+          for (int i = 0; i < 5; i++) {
+            if (ids[i]->empty()) {
+              lv_obj_add_flag(rows[i], LV_OBJ_FLAG_HIDDEN);
+            } else {
+              lv_obj_clear_flag(rows[i], LV_OBJ_FLAG_HIDDEN);
+              any = true;
+            }
+          }
+          if (any) lv_obj_add_flag(id(lbl_hist_empty), LV_OBJ_FLAG_HIDDEN);
+          else     lv_obj_clear_flag(id(lbl_hist_empty), LV_OBJ_FLAG_HIDDEN);
+
+  - id: sync_mode_widget
+    then:
+      - lambda: |-
+          int i = id(scan_mode_idx);
+          if (i < 0 || i > 3) i = 0;
+
+          // One segment is filled at a time; the rest sink into the bar.
+          // Consume's fill is the body purple - a tonal lift off the bar and
+          // nothing more, because it is what a scan does anyway and a loud
+          // chip would be shouting the expected. Opened and Discard carry
+          // the colors their result screens use: those change the outcome,
+          // so they are meant to catch the eye from across the kitchen.
+          static const uint32_t fills[] = {
+            ${color_bg}, ${color_scanning}, ${color_error}};
+          static const uint32_t fgs[] = {
+            ${color_text}, ${color_text}, ${color_text}};
+          lv_obj_t* segs[] = {id(btn_mode_0), id(btn_mode_1), id(btn_mode_2)};
+          lv_obj_t* labels[] = {id(lbl_mode_0), id(lbl_mode_1), id(lbl_mode_2)};
+          for (int s = 0; s < 3; s++) {
+            bool on = (s == i);
+            lv_obj_set_style_bg_color(segs[s], lv_color_hex(fills[s]), 0);
+            lv_obj_set_style_bg_opa(segs[s], on ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+            lv_obj_set_style_text_color(
+                labels[s], lv_color_hex(on ? fgs[s] : ${color_text_dim}), 0);
+          }
+
+          // Inventory is its own pill: it books nothing, so it is not one of
+          // the three and never shares their highlight.
+          bool inv = (i == 3);
+          lv_obj_set_style_bg_color(
+              id(btn_inventory),
+              lv_color_hex(inv ? ${color_text} : ${color_bg_dark}), 0);
+          lv_obj_set_style_text_color(
+              id(lbl_inventory),
+              lv_color_hex(inv ? ${color_badge_text} : ${color_text_dim}), 0);
+
   - id: settings_autoclose
     mode: restart
     then:

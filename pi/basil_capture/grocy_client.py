@@ -135,6 +135,133 @@ class GrocyClient:
         raise GrocyError(f"HTTP {r.status_code}", f"Error {r.status_code}",
                          server_side=True)
 
+    def open_by_barcode(self, barcode, amount=1):
+        """POST /stock/products/{id}/open - mark stock opened, without consuming.
+
+        Returns the same 5-tuple as consume_by_barcode - (name, amount,
+        remaining, transaction_id, product_id) - so the scan loop can treat
+        opening and consuming identically, Undo included: Grocy records an
+        open as a transaction like any other.
+
+        Raises GrocyError. Unlike _product_details, the barcode lookup here
+        raises rather than falling back: opening the wrong thing because we
+        couldn't identify it would be worse than refusing.
+        """
+        name, product_id = self._lookup_product(barcode)
+        url = (f"{self.base_url}/stock/products/"
+               f"{quote(str(product_id), safe='')}/open")
+        try:
+            with self._lock:
+                r = self.session.post(url, json={"amount": amount},
+                                      timeout=self.timeout)
+        except requests.Timeout:
+            raise GrocyError("Timeout", "Server timeout", server_side=True)
+        except requests.RequestException as e:
+            raise GrocyError(f"Network error: {e}", "Network error", server_side=True)
+
+        if r.status_code in (200, 204):
+            try:
+                bookings = r.json()
+            except ValueError:
+                bookings = []
+            if not isinstance(bookings, list):
+                bookings = []
+            transaction_id = self._transaction_id(bookings)
+            _, remaining, _ = self._product_details(barcode)
+            return name, amount, remaining, transaction_id, product_id
+
+        if r.status_code == 400:
+            msg = self._err(r)
+            # Grocy refuses an open when the product doesn't track opened
+            # state or has nothing in stock. Both are about this item, so
+            # neither is server_side: retrying would give the same answer.
+            raise GrocyError(msg, self._friendly_open_400(msg))
+
+        raise GrocyError(f"HTTP {r.status_code}", f"Error {r.status_code}",
+                         server_side=True)
+
+    def _lookup_product(self, barcode):
+        """(name, product_id) for a barcode, raising rather than guessing."""
+        data = self._fetch_by_barcode(barcode)
+        product = (data.get("product") or {}) if isinstance(data, dict) else {}
+        pid = product.get("id")
+        if pid is None:
+            raise GrocyError("No product id", "Unknown barcode")
+        return product.get("name", barcode), str(pid)
+
+    def lookup_by_barcode(self, barcode):
+        """(name, stock_amount, product_id) - a look, and nothing booked.
+
+        Inventory mode's whole job. Unlike _product_details this raises on a
+        barcode Grocy doesn't know: here the lookup IS the result, so falling
+        back to the raw barcode would draw a screen that looks like a find.
+        """
+        data = self._fetch_by_barcode(barcode)
+        product = (data.get("product") or {}) if isinstance(data, dict) else {}
+        pid = product.get("id")
+        if pid is None:
+            raise GrocyError("No product id", "Unknown barcode")
+        return (product.get("name", barcode),
+                self._to_number(data.get("stock_amount")), str(pid))
+
+    def print_label(self, product_id):
+        """GET /stock/products/{id}/printlabel - ask Grocy to print a label.
+
+        Grocy hands the job to whatever LABEL_PRINTER_WEBHOOK it is configured
+        with, so all we learn is whether Grocy accepted it. Needs
+        FEATURE_FLAG_LABELPRINTER on the Grocy side; without it this 400s and
+        the display says so.
+        """
+        url = f"{self.base_url}/stock/products/{int(product_id)}/printlabel"
+        try:
+            with self._lock:
+                r = self.session.get(url, timeout=self.timeout)
+        except requests.Timeout:
+            raise GrocyError("Timeout", "Server timeout", server_side=True)
+        except requests.RequestException as e:
+            raise GrocyError(f"Network error: {e}", "Network error", server_side=True)
+
+        if r.status_code in (200, 204):
+            return
+        if r.status_code in (400, 404):
+            raise GrocyError(f"HTTP {r.status_code}: {self._err(r)}",
+                             "No label printer")
+        raise GrocyError(f"HTTP {r.status_code}", f"Error {r.status_code}",
+                         server_side=True)
+
+    def _fetch_by_barcode(self, barcode):
+        """The by-barcode GET, raising a friendly GrocyError on anything but
+        a product. Shared by every path that must not guess at the answer."""
+        url = f"{self.base_url}/stock/products/by-barcode/{barcode}"
+        try:
+            with self._lock:
+                r = self.session.get(url, timeout=self.timeout)
+        except requests.Timeout:
+            raise GrocyError("Timeout", "Server timeout", server_side=True)
+        except requests.RequestException as e:
+            raise GrocyError(f"Network error: {e}", "Network error", server_side=True)
+
+        if r.status_code == 200:
+            try:
+                return r.json()
+            except ValueError:
+                raise GrocyError("Bad lookup response", "Unknown barcode")
+
+        if r.status_code in (400, 404):
+            raise GrocyError(f"HTTP {r.status_code}", "Unknown barcode")
+
+        raise GrocyError(f"HTTP {r.status_code}", f"Error {r.status_code}",
+                         server_side=True)
+
+    @staticmethod
+    def _friendly_open_400(msg):
+        low = (msg or "").lower()
+        if "stock" in low:
+            return "None in stock"
+        if "opened" in low or "tare" in low:
+            return "Can't be opened"
+        return (msg or "Couldn't open")[:40]
+
     def add_to_shopping_list(self, product_id, list_id=1, amount=1):
         """POST /stock/shoppinglist/add-product - put a product on a list.
 

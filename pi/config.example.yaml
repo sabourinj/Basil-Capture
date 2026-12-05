@@ -65,6 +65,53 @@ mqtt:
   # display_availability_topics:
   #   - "basil/capture/indicator/availability"   # SenseCAP Indicator D1
   #   - "basil/capture/reterminal/availability"  # reTerminal D1001
+  # Back-channel topics (display -> Pi). These are the defaults; set them only
+  # if you changed the matching substitution in the firmware.
+  # undo_topic: "basil/capture/undo"
+  # list_topic: "basil/capture/shopping_list"
+  # result_sec_topic: "basil/capture/settings/result_sec"
+  # What a scan does - consume (default), opened, discard, or inventory,
+  # which books nothing and just looks the item up - set from a display's
+  # mode selector and retained, so both displays and the Pi agree.
+  # scan_mode_topic: "basil/capture/settings/scan_mode"
+  # The +1 button on a result screen asks for one more of the same.
+  # repeat_topic: "basil/capture/repeat"
+  # The print button on an Inventory result. Grocy prints it through its own
+  # label-printer webhook, so Grocy needs FEATURE_FLAG_LABELPRINTER set and a
+  # LABEL_PRINTER_WEBHOOK configured; without them the display says so.
+  # print_topic: "basil/capture/print_label"
+  # Depth of the offline queue, retained. Also a Home Assistant sensor.
+  # queue_topic: "basil/capture/queue_depth"
+
+  # Announce four entities (last item, status, queued scans, scan mode) to
+  # Home Assistant over MQTT discovery, retained, grouped as one device. They
+  # only read topics the Pi already publishes. Set to false if you'd rather
+  # define them yourself, or aren't running Home Assistant.
+  discovery: true
+  # discovery_prefix: "homeassistant"
+
+# Optional web GUI for switching branches and updating, so trying a build on
+# the real hardware doesn't need SSH. Runs as its own service
+# (basil-capture-web.service); leave this section out and it won't start.
+web_admin:
+  # REQUIRED, 8+ characters. Without it the service refuses to start: this
+  # page can change the code the Pi runs. Not your Grocy or MQTT password.
+  token: "CHANGE_ME_LONG_RANDOM"
+  # 0.0.0.0 serves the LAN. It is one shared token on a trusted network -
+  # don't forward the port.
+  host: "0.0.0.0"
+  port: 8088
+  # The unit the "Restart service" button restarts. Needs a sudoers rule;
+  # see the README. Without one the button reports that it needs a password
+  # and changes nothing.
+  service: "basil-capture"
+  # The page also watches the scanner over MQTT - scan mode, the screen now
+  # showing, the last item, the queue - and offers a live log of the
+  # basil/capture topics. It reuses the mqtt section above, read-only and
+  # under its own client id, and publishes nothing. Set this to false to
+  # leave the broker alone; with no mqtt section there is nothing to watch
+  # and the panel says so.
+  # mqtt: true
 
 behavior:
   # HTTP timeout for a single Grocy request. Note that one scan makes TWO
@@ -87,6 +134,19 @@ behavior:
   reject_patterns:
     - '^[a-z][a-z0-9+.-]*://'   # anything with a scheme: https://, http://, ...
     - '^www\.'                  # bare www.example.com
+
+  # Scans that never reached Grocy (timeout, network error, 5xx) are written
+  # here and replayed once it answers again, so an outage doesn't silently
+  # leave stock too high. A scan Grocy ANSWERS and refuses is not queued: that
+  # is a real answer. Relative paths are resolved against the service's working
+  # directory, so give an absolute path if you run it from systemd.
+  offline_queue_path: scan_queue.jsonl
+  # How often to retry the backlog. A successful live scan also triggers one
+  # immediately, so this is only the floor for a shelf nobody is using.
+  offline_queue_retry_sec: 30
+  # Past this many waiting scans, new ones are refused with "Queue full"
+  # instead of growing the file without limit.
+  offline_queue_max: 500
 
   # How long success/error stays on screen before returning to "Ready to Scan".
   # Also drives the Indicator's countdown bar, which drains over exactly this

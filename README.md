@@ -43,11 +43,14 @@ pi/                     Raspberry Pi capture service (Python)
     ssi_scanner.py      Zebra SSI-over-USB-CDC reader + host beeps
     grocy_client.py     Grocy REST client (verified vs Grocy 4.6.0)
     display.py          publishes status to MQTT
+    mqtt_tap.py         read-only MQTT listener for the web admin
   main.py               entrypoint / main loop
   config.example.yaml   copy to config.yaml and fill in
   requirements.txt
   setup.sh              installs deps, venv, input-group membership
   basil-capture.service systemd unit
+  web_admin.py          optional web GUI: branch switch, update, MQTT view
+  basil-capture-web.service  its systemd unit
 indicator/
   indicator-d1.yaml     ESPHome firmware for the SenseCAP Indicator D1
   secrets.example.yaml  wifi + mqtt secrets template
@@ -63,13 +66,85 @@ tools/
 
 | Topic | Payload | Notes |
 |-------|---------|-------|
-| `basil/capture/status` | `{"status","title","body","badge","timeout_ms","ts"}` | retained |
+| `basil/capture/status` | `{"status","title","body","badge","timeout_ms","undo_id","list_id","repeat_id","print_id","product","ts"}` | retained |
 | `basil/capture/availability` | `online` / `offline` | Pi LWT, retained |
 | `basil/capture/indicator/availability` | `online` / `offline` | Indicator LWT |
 | `basil/capture/reterminal/availability` | `online` / `offline` | reTerminal D1001 LWT |
+| `basil/capture/history` | `{"items":[{"id","name"},...]}` | retained; rows of the Recent page |
+| `basil/capture/queue_depth` | integer | retained; scans waiting for Grocy |
+| `basil/capture/repeat` | repeat token | +1 on a result screen: one more of the same |
+| `basil/capture/print_label` | Grocy product id | print this product's label (Inventory results only) |
+| `basil/capture/settings/scan_mode` | `consume` / `opened` / `discard` / `inventory` | retained; what the next scan does |
 | `basil/capture/ready` | `ready` | Pi, NOT retained: scanner is open. Sent at startup and whenever a display connects; ends the Indicator's Starting Up screen |
 
-`status` is one of `idle`, `scanning`, `success`, `error`.
+`status` is one of `idle`, `scanning`, `success`, `error`, `queued`, `found`.
+
+### Tests
+
+The Pi logic has unit tests — no broker, no Grocy, no screen. From `pi/`:
+
+```
+python3 -m unittest discover -s tests
+```
+
+They cover the parts with real logic in them: the offline queue's ordering and
+crash recovery, the scan-mode wording, the +1 that folds into a running total,
+undo across several transactions, and the Recent list.
+
+### Recent
+
+Undo used to last only as long as the result screen. **Settings → Recent** now
+lists the last five transactions, newest first, each with its own Undo — so the
+"wait, that was wrong" that arrives ten seconds late still has somewhere to go.
+
+The rows come from a retained MQTT message, so a display that boots later still
+gets them, and the Pi only accepts an id it published itself: a tap on a row it
+has already forgotten does nothing. A row whose undo fails stays in the list to
+be tried again.
+
+### Home Assistant
+
+With `mqtt.discovery: true` (the default) the Pi announces four entities over
+MQTT discovery, retained and grouped as one device: last item, status, queued
+scans, and scan mode. They only read topics the Pi already publishes, so this
+adds no traffic beyond the four retained config messages. Set it to `false` if
+you'd rather define the entities yourself.
+
+### Scan modes
+
+A segmented bar at the bottom of the idle screen sets what a scan does, and the
+Pi reads it fresh for every scan:
+
+| Mode | What a scan does | Screen |
+|------|------------------|--------|
+| Consume | takes one off the shelf (`spoiled: false`) | plain header |
+| Opened | marks stock opened in Grocy, consuming nothing | lavender |
+| Discard | consumes it flagged spoiled: thrown out, not used | red |
+
+Consume's chip is deliberately quiet — a tonal lift off the bar in the body
+purple — because it is what a scan does anyway. The other two carry the colour
+their result screen uses: they change the outcome, so they are meant to be
+noticed.
+
+**Inventory** sits apart from those three, in its own pill, because it books
+nothing at all: a scan looks the product up and shows what it is and how many
+are in stock, and offers two buttons — add to the shopping list, or print its
+label. Printing goes through Grocy's own label printer, so Grocy needs
+`FEATURE_FLAG_LABELPRINTER` and a `LABEL_PRINTER_WEBHOOK`; without them the
+display says *No label printer* rather than failing quietly.
+
+The mode is retained on MQTT, so both displays and the Pi always agree. It is
+sticky while you work, but it resets to Consume when the screen times out and
+goes dark: Opened and Discard change what a scan does to stock, and the next
+person at the shelf shouldn't inherit one from whoever was there before. It is
+deliberately *not* kept in the displays' flash either, so a power cycle lands
+back on plain Consume.
+
+`queued` means Grocy couldn't be reached, so the scan was written to the
+Pi's on-disk queue and will be replayed when Grocy answers again. A scan
+Grocy *does* answer and refuse is an `error`, not queued — retrying it
+would never change the answer. See `behavior.offline_queue_*` in
+`config.example.yaml`.
 
 `badge` is the stock pill under the product name — what's left after a consume
 (`"3 remaining"`), or `"Last available"` when that was the last one. The pill
@@ -142,6 +217,83 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now basil-capture
 journalctl -u basil-capture -f     # watch logs
 ```
+
+#### Optional: the web admin
+
+Switching branches on the Pi to try a build means SSH, which is tedious from a
+phone. `pi/web_admin.py` is a small page that shows the current branch and
+commit and offers branch switch, update, restart, plus the tail of the
+service log.
+
+It also watches the scanner over MQTT, so the page can say what the Pi is
+actually doing and not only what it is running: the current scan mode, the
+screen now showing, the last item, the offline queue, and whether the broker
+still believes the Pi is online. **Live MQTT log** is the running tail of
+every message on the `basil/capture/` topics, newest first, with retained
+ones marked — usually enough to see why a display is showing the wrong thing
+without attaching a broker client of your own.
+
+Both update themselves a couple of times a second, without reloading the
+page: a few lines of inline JavaScript poll `/state`, which answers out of
+memory and asks the page which fragments it actually shows, so the index
+isn't handed the whole log to throw away. The git panel and the service log
+are not live — they answer questions nobody asks twice a second, and each
+one costs a subprocess. With JavaScript off, everything still renders; it
+just needs a reload.
+
+It reuses the `mqtt:` section the scanner already uses, under its own client
+id (`-web`), and only ever subscribes: it publishes nothing, announces
+nothing and sets no Last Will, so it can never be mistaken for the scanner.
+The log is in memory, so restarting the web server clears it. Set
+`web_admin.mqtt: false` to leave the broker alone entirely; with no `mqtt:`
+section the panel just says so. Nothing else here needs anything beyond the
+Python standard library.
+
+It asks GitHub what is new every time the page loads — throttled to once
+every 30 seconds, so the reloads that follow an action are free — and says
+when it last managed it. Reloading is how you check again; being unable to
+reach GitHub costs you a line on the page, not the page.
+
+Every action answers with a redirect, so the browser never sits on a POST and
+a refresh can't repeat a branch switch or a restart.
+
+Add a `web_admin:` section to `config.yaml` with a long random `token`, then:
+
+```bash
+sudo cp basil-capture-web.service /etc/systemd/system/
+```
+
+```bash
+sudo systemctl daemon-reload && sudo systemctl enable --now basil-capture-web
+```
+
+It listens on port 8088. For the **Restart service** button (which restarts
+the scanner) to work, the user running it needs one narrowly scoped sudo
+rule — check the path first with
+`which systemctl`, then `sudo visudo -f /etc/sudoers.d/basil-capture`:
+
+```
+pi ALL=(root) NOPASSWD: /usr/bin/systemctl restart basil-capture
+```
+
+Without that rule everything else still works; the button just reports that it
+needs a password. It is a separate unit from `basil-capture.service` on
+purpose: a crash here can't stop scans, and restarting the scanner from the
+page doesn't restart the thing serving the page.
+
+**Restart web server** is how the web admin updates itself, since a pull only
+changes the file on disk and the running process keeps the old code. It needs
+no sudo rule: the unit is `Restart=on-failure`, so the page answers the
+request, waits two seconds and exits non-zero, and systemd starts it again
+after `RestartSec`. The browser lands on a page that reloads itself once the
+replacement is up. Run by hand rather than under systemd, the button refuses
+instead — nothing would bring it back.
+
+**This page changes the code the Pi runs.** It refuses to start without a
+token, only accepts branch names git itself just reported, never builds a
+shell command from anything you type, and blocks an update when tracked files
+have uncommitted changes. It is still one shared password on your LAN — don't
+forward the port.
 
 ### 3. SenseCAP Indicator D1 (ESPHome)
 
