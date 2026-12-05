@@ -47,6 +47,23 @@ MAX_RESULT_SEC = 10
 # can reach the Pi a moment after the window closes. Honor taps for this long.
 UNDO_GRACE_SEC = 1.0
 
+# What a scan does. Set from a display and shared over MQTT (retained), so two
+# displays always agree and the mode survives a Pi restart.
+#   consume  take it off the shelf (the default)
+#   opened   mark stock opened, without consuming - Grocy's "opened" state
+#   discard  consume it, flagged spoiled: thrown out rather than used
+SCAN_MODES = ("consume", "opened", "discard")
+DEFAULT_SCAN_MODE = "consume"
+
+# What idle says in each mode. The mode has to be visible at the shelf: it is
+# sticky, so a user who forgot they left discard on would otherwise write off
+# everything they scan.
+_IDLE_TEXT = {
+    "consume": ("Ready", "Scan an item", ""),
+    "opened": ("Ready", "Scan to mark opened", "Opened mode"),
+    "discard": ("Ready", "Scan to discard", "Discard mode"),
+}
+
 
 class Status(Enum):
     IDLE = "idle"
@@ -68,6 +85,13 @@ class Display:
         self.list_topic = cfg.get("list_topic", "basil/capture/shopping_list")
         self.setting_topic = cfg.get("result_sec_topic",
                                      "basil/capture/settings/result_sec")
+        self.scan_mode_topic = cfg.get("scan_mode_topic",
+                                       "basil/capture/settings/scan_mode")
+        # Read fresh by main.py for every scan, exactly like result_sec.
+        self.scan_mode = DEFAULT_SCAN_MODE
+        # Status of the screen now showing, so a mode change can repaint idle
+        # without stomping on a result that is still up.
+        self._status = Status.IDLE
         # Live "I'm ready" signal: NOT retained, so receiving it proves the Pi
         # is running right now with its scanner open. The retained
         # availability topic can't prove that - after a power cut it still
@@ -169,7 +193,8 @@ class Display:
         """
         if rc == 0:
             client.subscribe([(self.undo_topic, 1), (self.list_topic, 1),
-                              (self.setting_topic, 1)] +
+                              (self.setting_topic, 1),
+                              (self.scan_mode_topic, 1)] +
                              [(t, 1) for t in self.display_avail])
             if self._ready:
                 self._announce_ready()
@@ -198,6 +223,8 @@ class Display:
                                     retain=False)
         elif msg.topic == self.setting_topic:
             self._apply_setting(payload)
+        elif msg.topic == self.scan_mode_topic:
+            self._apply_mode(payload)
         elif msg.topic == self.undo_topic:
             # An undo is an action, never state. A retained one would replay on
             # every reconnect, so refuse it outright.
@@ -224,6 +251,22 @@ class Display:
         self.result_sec = sec
         print(f"Result screen time is now {sec:g}s (undo window matches)")
 
+    def _apply_mode(self, payload):
+        mode = payload.lower()
+        if mode not in SCAN_MODES:
+            print(f"Ignoring unknown scan mode: {payload!r}")
+            return
+        with self._lock:
+            if mode == self.scan_mode:
+                return
+            self.scan_mode = mode
+            print(f"Scan mode is now {mode}")
+            # Repaint idle at once, or a mode changed while nothing is
+            # happening wouldn't show until after the next scan. A result
+            # still on screen is left alone; it repaints when it ends.
+            if self._status is Status.IDLE:
+                self._publish_idle_locked()
+
     def _publish(self, status, title, body, badge="", timeout_ms=0, undo_id="",
                  list_id=""):
         # "badge", "timeout_ms", "undo_id" and "list_id" are always present, even when
@@ -238,6 +281,7 @@ class Display:
         # transaction ids are strings, and the firmware's `| ""` accessor only
         # returns string fields. list_id (the Grocy product id the cart button
         # sends back, "" to hide the button) is a string for the same reason.
+        self._status = status
         payload = json.dumps({
             "status": status.value,
             "title": title,
@@ -261,13 +305,19 @@ class Display:
         self._list_offer = None
         self._hold_until = 0.0
 
+    def _publish_idle_locked(self):
+        """The idle screen, worded for the current scan mode."""
+        title, body, badge = _IDLE_TEXT.get(self.scan_mode,
+                                            _IDLE_TEXT[DEFAULT_SCAN_MODE])
+        self._publish(Status.IDLE, title, body, badge=badge)
+
     def show_idle(self):
         with self._lock:
             if time.monotonic() < self._hold_until:
                 # An "Undone" (or undo error) result is still up. main.py's own
                 # result timer ran out first; the hold timer ends it instead.
                 return
-            self._publish(Status.IDLE, "Ready", "Scan an item")
+            self._publish_idle_locked()
 
     def show_scanning(self, barcode):
         # The barcode is deliberately not shown - the screen just states what
@@ -278,7 +328,12 @@ class Display:
             self._publish(Status.SCANNING, "Identifying product...", "")
 
     def show_success(self, product, amount, remaining=None, undo_id=None,
-                     product_id=None):
+                     product_id=None, title="Consumed"):
+        """`title` says which action happened: Consumed, Opened or Discarded.
+
+        The rest of the screen is identical in all three, undo included, so
+        the word is the only thing that varies.
+        """
         amount = int(amount) if amount == int(amount) else amount
         body = product if amount == 1 else f"{product}\nx {amount}"
         with self._lock:
@@ -286,7 +341,7 @@ class Display:
             self._undo = (str(undo_id), product, expires) if undo_id else None
             self._list_offer = ((str(product_id), product, expires)
                                 if product_id else None)
-            self._publish(Status.SUCCESS, "Consumed", body,
+            self._publish(Status.SUCCESS, title, body,
                           badge=self._stock_badge(remaining),
                           timeout_ms=self.result_ms,
                           undo_id=str(undo_id) if undo_id else "",
@@ -436,7 +491,7 @@ class Display:
             if gen != self._gen:
                 return  # a newer scan owns the screen now
             self._hold_until = 0.0
-            self._publish(Status.IDLE, "Ready", "Scan an item")
+            self._publish_idle_locked()
 
     def close(self):
         try:

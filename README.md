@@ -67,9 +67,26 @@ tools/
 | `basil/capture/availability` | `online` / `offline` | Pi LWT, retained |
 | `basil/capture/indicator/availability` | `online` / `offline` | Indicator LWT |
 | `basil/capture/reterminal/availability` | `online` / `offline` | reTerminal D1001 LWT |
+| `basil/capture/settings/scan_mode` | `consume` / `opened` / `discard` | retained; what the next scan does |
 | `basil/capture/ready` | `ready` | Pi, NOT retained: scanner is open. Sent at startup and whenever a display connects; ends the Indicator's Starting Up screen |
 
 `status` is one of `idle`, `scanning`, `success`, `error`, `queued`.
+
+### Scan modes
+
+The header pill on the idle screen cycles what a scan does, and the Pi reads it
+fresh for every scan:
+
+| Mode | What a scan does | Screen |
+|------|------------------|--------|
+| Consume | takes one off the shelf (`spoiled: false`) | plain header |
+| Opened | marks stock opened in Grocy, consuming nothing | lavender |
+| Discard | consumes it flagged spoiled: thrown out, not used | red |
+
+The mode is retained on MQTT, so both displays and the Pi always agree, and it
+is sticky — the idle screen names it so a forgotten Discard is visible at the
+shelf. It is deliberately *not* kept in the displays' flash: a power cycle
+lands back on plain Consume.
 
 `queued` means Grocy couldn't be reached, so the scan was written to the
 Pi's on-disk queue and will be replayed when Grocy answers again. A scan

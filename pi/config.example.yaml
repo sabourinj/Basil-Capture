@@ -65,6 +65,14 @@ mqtt:
   # display_availability_topics:
   #   - "basil/capture/indicator/availability"   # SenseCAP Indicator D1
   #   - "basil/capture/reterminal/availability"  # reTerminal D1001
+  # Back-channel topics (display -> Pi). These are the defaults; set them only
+  # if you changed the matching substitution in the firmware.
+  # undo_topic: "basil/capture/undo"
+  # list_topic: "basil/capture/shopping_list"
+  # result_sec_topic: "basil/capture/settings/result_sec"
+  # What a scan does - consume (default), opened or discard - set from a
+  # display's mode pill and retained, so both displays and the Pi agree.
+  # scan_mode_topic: "basil/capture/settings/scan_mode"
 
 behavior:
   # HTTP timeout for a single Grocy request. Note that one scan makes TWO

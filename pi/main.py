@@ -97,8 +97,15 @@ def main():
     queue = ScanQueue(b.get("offline_queue_path", "scan_queue.jsonl"),
                       max_items=b.get("offline_queue_max", 500))
 
-    def replay(barcode, amount, spoiled):
-        grocy.consume_by_barcode(barcode, amount=amount, spoiled=spoiled)
+    def replay(item):
+        # Repeat what the scan was going to do, not just a consume: an
+        # "opened" scan made during an outage is still an open.
+        if item.get("action") == "open":
+            grocy.open_by_barcode(item["barcode"], amount=item.get("amount", 1))
+        else:
+            grocy.consume_by_barcode(item["barcode"],
+                                     amount=item.get("amount", 1),
+                                     spoiled=item.get("spoiled", False))
 
     def on_synced(count, left):
         item = "scan" if count == 1 else "scans"
@@ -143,19 +150,30 @@ def main():
                 # after. The consume POST plus the details GET can take a second
                 # or more, and without this the screen sits on "Ready to Scan"
                 # the whole time, so a scan looks like it did nothing.
+                # Read the mode per scan, like result_sec: a display can
+                # change it between any two scans.
+                mode = display.scan_mode
+                action = "open" if mode == "opened" else "consume"
+                spoiled = g.get("spoil_on_consume", False) or mode == "discard"
+                amount = g["consume_amount"]
+                title = ("Opened" if action == "open"
+                         else "Discarded" if spoiled else "Consumed")
                 display.show_scanning(barcode)
                 try:
-                    (product, consumed, remaining, undo_id,
-                     product_id) = grocy.consume_by_barcode(
-                        barcode,
-                        amount=g["consume_amount"],
-                        spoiled=g.get("spoil_on_consume", False),
-                    )
-                    print(f"  consumed {consumed} x {product} ({remaining} remaining)"
-                          f" [transaction {undo_id}]")
+                    if action == "open":
+                        (product, consumed, remaining, undo_id,
+                         product_id) = grocy.open_by_barcode(barcode,
+                                                             amount=amount)
+                    else:
+                        (product, consumed, remaining, undo_id,
+                         product_id) = grocy.consume_by_barcode(
+                            barcode, amount=amount, spoiled=spoiled)
+                    print(f"  {title.lower()} {consumed} x {product}"
+                          f" ({remaining} remaining) [transaction {undo_id}]")
                     display.show_success(product, consumed, remaining,
                                          undo_id=undo_id,
-                                         product_id=product_id)
+                                         product_id=product_id,
+                                         title=title)
                     reader.beep("success")
                     # Grocy just answered, so anything held back from an
                     # earlier outage can go now instead of at the next tick.
@@ -170,11 +188,8 @@ def main():
                     else:
                         # The item left the shelf whether or not the server
                         # heard about it. Keep the scan instead of dropping it.
-                        depth = queue.add(
-                            barcode,
-                            amount=g["consume_amount"],
-                            spoiled=g.get("spoil_on_consume", False),
-                        )
+                        depth = queue.add(barcode, amount=amount,
+                                          spoiled=spoiled, action=action)
                         if depth is None:
                             display.show_error("Queue full")
                         else:

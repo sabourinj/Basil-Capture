@@ -94,8 +94,11 @@ class ScanQueue:
 
     # ---------------------------------------------------------------- access
 
-    def add(self, barcode, amount=1, spoiled=False):
+    def add(self, barcode, amount=1, spoiled=False, action="consume"):
         """Append a scan.
+
+        `action` is what the scan was going to do ("consume" or "open"), so a
+        replay repeats the user's intent rather than assuming a consume.
 
         Returns the new queue depth, or None if the queue is full and the scan
         was refused.
@@ -109,6 +112,7 @@ class ScanQueue:
                 "barcode": barcode,
                 "amount": amount,
                 "spoiled": bool(spoiled),
+                "action": action,
                 "ts": int(time.time()),
             })
             self._save_locked()
@@ -142,10 +146,15 @@ class QueueFlusher(threading.Thread):
     main.py pokes after each one instead of waiting out the interval.
     """
 
-    def __init__(self, queue, consume, on_synced=None, interval=30.0):
+    def __init__(self, queue, replay, on_synced=None, interval=30.0):
+        """`replay(item)` repeats one queued scan and raises on failure.
+
+        It is handed the whole item rather than unpacked arguments so a new
+        field (a new action, say) doesn't change this signature.
+        """
         super().__init__(daemon=True)
         self.queue = queue
-        self.consume = consume
+        self.replay = replay
         self.on_synced = on_synced
         self.interval = float(interval)
         self._wake = threading.Event()
@@ -174,9 +183,7 @@ class QueueFlusher(threading.Thread):
             if item is None:
                 break
             try:
-                self.consume(item["barcode"],
-                             item.get("amount", 1),
-                             item.get("spoiled", False))
+                self.replay(item)
             except Exception as e:
                 if getattr(e, "server_side", False):
                     # Still unreachable. Leave the backlog alone and let the
