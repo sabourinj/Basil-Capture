@@ -127,12 +127,16 @@ def main():
     def on_synced(count, left):
         item = "scan" if count == 1 else "scans"
         print(f"Synced {count} queued {item} to Grocy ({left} left)")
+        display.publish_queue_depth(left)
         display.show_notice("Synced", f"{count} queued {item}")
         reader.beep("success")
 
     flusher = QueueFlusher(queue, replay, on_synced=on_synced,
                            interval=b.get("offline_queue_retry_sec", 30))
     flusher.start()
+    # Publish the depth once at startup so Home Assistant shows a backlog
+    # carried over from a previous run, not just one created in this one.
+    display.publish_queue_depth(len(queue))
 
     reader.grab()
     reader.beep("ready")
@@ -213,6 +217,7 @@ def main():
                             display.show_error("Queue full")
                         else:
                             print(f"  queued for retry ({depth} waiting)")
+                            display.publish_queue_depth(depth)
                             display.show_queued(depth)
 
             # display.result_sec follows the Indicator's Settings slider, so it

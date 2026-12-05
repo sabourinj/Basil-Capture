@@ -63,15 +63,24 @@ tools/
 
 | Topic | Payload | Notes |
 |-------|---------|-------|
-| `basil/capture/status` | `{"status","title","body","badge","timeout_ms","undo_id","list_id","repeat_id","ts"}` | retained |
+| `basil/capture/status` | `{"status","title","body","badge","timeout_ms","undo_id","list_id","repeat_id","product","ts"}` | retained |
 | `basil/capture/availability` | `online` / `offline` | Pi LWT, retained |
 | `basil/capture/indicator/availability` | `online` / `offline` | Indicator LWT |
 | `basil/capture/reterminal/availability` | `online` / `offline` | reTerminal D1001 LWT |
+| `basil/capture/queue_depth` | integer | retained; scans waiting for Grocy |
 | `basil/capture/repeat` | repeat token | +1 on a result screen: one more of the same |
 | `basil/capture/settings/scan_mode` | `consume` / `opened` / `discard` | retained; what the next scan does |
 | `basil/capture/ready` | `ready` | Pi, NOT retained: scanner is open. Sent at startup and whenever a display connects; ends the Indicator's Starting Up screen |
 
 `status` is one of `idle`, `scanning`, `success`, `error`, `queued`.
+
+### Home Assistant
+
+With `mqtt.discovery: true` (the default) the Pi announces four entities over
+MQTT discovery, retained and grouped as one device: last item, status, queued
+scans, and scan mode. They only read topics the Pi already publishes, so this
+adds no traffic beyond the four retained config messages. Set it to `false` if
+you'd rather define the entities yourself.
 
 ### Scan modes
 

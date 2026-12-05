@@ -88,6 +88,12 @@ class Display:
         self.scan_mode_topic = cfg.get("scan_mode_topic",
                                        "basil/capture/settings/scan_mode")
         self.repeat_topic = cfg.get("repeat_topic", "basil/capture/repeat")
+        # Depth of the offline queue, retained so Home Assistant shows the
+        # real figure after a restart instead of "unknown".
+        self.queue_topic = cfg.get("queue_topic", "basil/capture/queue_depth")
+        self._discovery_prefix = cfg.get("discovery_prefix", "homeassistant")
+        self._discovery = bool(cfg.get("discovery", True))
+        self._node_id = cfg.get("client_id", "basil-capture-pi").replace("-", "_")
         # Read fresh by main.py for every scan, exactly like result_sec.
         self.scan_mode = DEFAULT_SCAN_MODE
         # Status of the screen now showing, so a mode change can repaint idle
@@ -223,6 +229,68 @@ class Display:
             if self._ready:
                 self._announce_ready()
 
+    def publish_queue_depth(self, depth):
+        """How many scans are waiting for Grocy. Retained: it is state."""
+        self.client.publish(self.queue_topic, str(int(depth)), qos=1,
+                            retain=True)
+
+    def _publish_discovery(self):
+        """Announce four entities to Home Assistant, retained.
+
+        Retained is what makes these survive an HA restart without the Pi
+        having to be running at that moment. Everything here reads topics the
+        Pi already publishes; nothing new is sent on the Pi's account.
+        """
+        device = {
+            "identifiers": [self._node_id],
+            "name": "Basil Capture",
+            "model": "Barcode consume for Grocy",
+            "manufacturer": "Basil",
+        }
+        avail = [{"topic": self.avail,
+                  "payload_available": "online",
+                  "payload_not_available": "offline"}]
+
+        entities = [
+            ("sensor", "last_item", {
+                "name": "Last item",
+                "state_topic": self.topic,
+                "value_template": "{{ value_json.product }}",
+                "json_attributes_topic": self.topic,
+                "icon": "mdi:barcode-scan",
+                "availability": avail,
+            }),
+            ("sensor", "status", {
+                "name": "Status",
+                "state_topic": self.topic,
+                "value_template": "{{ value_json.status }}",
+                "icon": "mdi:check-decagram",
+                "availability": avail,
+            }),
+            ("sensor", "queued_scans", {
+                "name": "Queued scans",
+                "state_topic": self.queue_topic,
+                "unit_of_measurement": "scans",
+                "state_class": "measurement",
+                "icon": "mdi:tray-full",
+                # Deliberately no availability: the backlog is worth seeing
+                # precisely when the Pi has gone away.
+            }),
+            ("sensor", "scan_mode", {
+                "name": "Scan mode",
+                "state_topic": self.scan_mode_topic,
+                "icon": "mdi:cart-arrow-down",
+                "availability": avail,
+            }),
+        ]
+        for component, object_id, config in entities:
+            config["unique_id"] = f"{self._node_id}_{object_id}"
+            config["device"] = device
+            topic = (f"{self._discovery_prefix}/{component}/"
+                     f"{self._node_id}/{object_id}/config")
+            self.client.publish(topic, json.dumps(config), qos=1, retain=True)
+        print(f"Published Home Assistant discovery for {len(entities)} entities")
+
     def mark_ready(self):
         """The scanner is open and listening: tell the Indicator.
 
@@ -231,6 +299,8 @@ class Display:
         """
         self._ready = True
         self._announce_ready()
+        if self._discovery:
+            self._publish_discovery()
 
     def _announce_ready(self):
         self.client.publish(self.avail, "online", qos=1, retain=True)
@@ -299,7 +369,7 @@ class Display:
                 self._publish_idle_locked()
 
     def _publish(self, status, title, body, badge="", timeout_ms=0, undo_id="",
-                 list_id="", repeat_id=""):
+                 list_id="", repeat_id="", product=""):
         # "badge", "timeout_ms", "undo_id" and "list_id" are always present, even when
         # empty/zero. The Indicator reads them with defaulting accessors anyway,
         # but emitting them unconditionally keeps retained messages from older
@@ -324,6 +394,10 @@ class Display:
             # Token the +1 button sends back. "" hides the button - on any
             # screen that isn't a repeatable result, and once the window ends.
             "repeat_id": repeat_id,
+            # The product name on its own, with no "x N" suffix. The displays
+            # use `body`; this is for Home Assistant, which would otherwise
+            # have to dig the name back out of the body in a template.
+            "product": product,
             "ts": int(time.time()),
         })
         self.client.publish(self.topic, payload, qos=1, retain=True)
@@ -401,7 +475,8 @@ class Display:
                       timeout_ms=self.result_ms,
                       undo_id=self._undo[0][-1] if self._undo else "",
                       list_id=self._list_offer[0] if self._list_offer else "",
-                      repeat_id=self._repeat[0] if self._repeat else "")
+                      repeat_id=self._repeat[0] if self._repeat else "",
+                      product=product)
 
     @staticmethod
     def _stock_badge(remaining):

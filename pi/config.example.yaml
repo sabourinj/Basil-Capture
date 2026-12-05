@@ -73,6 +73,17 @@ mqtt:
   # What a scan does - consume (default), opened or discard - set from a
   # display's mode pill and retained, so both displays and the Pi agree.
   # scan_mode_topic: "basil/capture/settings/scan_mode"
+  # The +1 button on a result screen asks for one more of the same.
+  # repeat_topic: "basil/capture/repeat"
+  # Depth of the offline queue, retained. Also a Home Assistant sensor.
+  # queue_topic: "basil/capture/queue_depth"
+
+  # Announce four entities (last item, status, queued scans, scan mode) to
+  # Home Assistant over MQTT discovery, retained, grouped as one device. They
+  # only read topics the Pi already publishes. Set to false if you'd rather
+  # define them yourself, or aren't running Home Assistant.
+  discovery: true
+  # discovery_prefix: "homeassistant"
 
 behavior:
   # HTTP timeout for a single Grocy request. Note that one scan makes TWO
