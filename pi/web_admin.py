@@ -33,7 +33,7 @@ import sys
 import threading
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, quote, unquote
 
 import yaml
 
@@ -46,6 +46,14 @@ REPO = os.path.dirname(PI_DIR)
 GIT_TIMEOUT = 120          # a pull over a slow link, not a hung one
 DEFAULT_SERVICE = "basil-capture"
 COOKIE = "basil_admin"
+# One-shot cookie carrying an action's outcome across the redirect that
+# follows it, so the result still has somewhere to appear once the POST
+# has been turned into a GET.
+FLASH = "basil_flash"
+# Plenty for "Now on main" or a pull's summary, and small enough that a
+# surprise (a merge dump, say) can't push the header past what a browser
+# or the server will take.
+FLASH_MAX = 2000
 
 
 class CommandError(Exception):
@@ -218,7 +226,7 @@ STYLE = """
 body { margin:0; padding:1.5rem; font:16px/1.5 system-ui,sans-serif;
        background:#5A3A4E; color:#fff; }
 main { max-width:40rem; margin:0 auto; }
-h1 { font-size:1.5rem; margin:0 0 1rem; }
+h1 { font-size:1.5rem; margin:0 0 1rem; display:flex; align-items:center;\n     gap:.6rem; }\n.logo { height:2.5rem; width:auto; }
 .card { background:#3A2130; border-radius:12px; padding:1rem 1.25rem;
         margin-bottom:1rem; }
 dl { display:grid; grid-template-columns:auto 1fr; gap:.25rem 1rem; margin:0; }
@@ -227,30 +235,57 @@ button, select { font:inherit; padding:.6rem 1rem; border-radius:999px;
                  border:0; }
 button { background:#fff; color:#3A2130; font-weight:600; cursor:pointer; }
 button.secondary { background:#8E6C88; color:#fff; }
-select { width:100%; background:#5A3A4E; color:#fff; margin-bottom:.75rem; }
+select { flex:1 1 12rem; min-width:0; background:#5A3A4E; color:#fff; }
+/* Inline so the three action buttons sit in a row; the branch picker is a
+   card of its own, so it gets the dropdown and its button on one line, and
+   wraps them on a narrow phone rather than overflowing. */
 form { display:inline; }
+form.card { display:flex; gap:.5rem; align-items:center; flex-wrap:wrap; }
 .row { display:flex; gap:.5rem; flex-wrap:wrap; }
+/* An outcome is a sentence, not a terminal dump: no inner pre box, but
+   pre-wrap so git's own line breaks survive. */
+.msg, .err { white-space:pre-wrap; }
 .msg { background:#6FB06B; color:#13240f; }
 .err { background:#C0392B; color:#fff; }
 .warn { color:#C98A2C; }
 .hint { color:#C9B8C4; font-size:14px; margin:-.5rem 0 1rem; }
 pre { background:#2a1824; padding:.75rem; border-radius:8px; overflow:auto;
       font-size:12px; max-height:18rem; }
+/* flex:1 so it shares the login card's row with the Unlock button rather
+   than pushing it onto a line of its own. */
 input[type=password] { font:inherit; padding:.6rem; border-radius:8px;
-                       border:0; width:100%; margin-bottom:.75rem; }
+                       border:0; flex:1 1 12rem; min-width:0; }
 """
 
 
+# The displays' logo, served from the checkout so a pull updates it here
+# too. Either copy will do - they are the same file.
+LOGO_CANDIDATES = (os.path.join(REPO, "reterminal", "basil_logo.png"),
+                   os.path.join(REPO, "indicator", "basil_logo.png"))
+
+
+def logo_path():
+    for path in LOGO_CANDIDATES:
+        if os.path.isfile(path):
+            return path
+    return None
+
+
 def page(body):
+    # The leaf follows the wordmark, as it does on the displays' header.
+    # alt is empty on purpose: the title says "Basil Capture" right beside it,
+    # so a checkout without the png loses a picture, not a word.
+    head = ("<h1>Basil Capture<img src='/logo.png' class=logo alt=''></h1>"
+            if logo_path() else "<h1>Basil Capture</h1>")
     return (f"<!doctype html><html><head><meta charset=utf-8>"
             f"<meta name=viewport content='width=device-width,initial-scale=1'>"
             f"<title>Basil Capture</title><style>{STYLE}</style></head>"
-            f"<body><main>{body}</main></body></html>").encode()
+            f"<body><main>{head}{body}</main></body></html>").encode()
 
 
 def login_page(message=""):
     note = f"<div class='card err'>{html.escape(message)}</div>" if message else ""
-    return page(f"<h1>Basil Capture</h1>{note}"
+    return page(f"{note}"
                 "<form class=card method=post action='/login'>"
                 "<input type=password name=token placeholder='Token' autofocus>"
                 "<button>Unlock</button></form>")
@@ -258,11 +293,11 @@ def login_page(message=""):
 
 def main_page(cfg, token, message=None, error=None):
     st = state()
-    out = ["<h1>Basil Capture</h1>"]
+    out = []
     if message:
-        out.append(f"<div class='card msg'><pre>{html.escape(message)}</pre></div>")
+        out.append(f"<div class='card msg'>{html.escape(message)}</div>")
     if error:
-        out.append(f"<div class='card err'><pre>{html.escape(error)}</pre></div>")
+        out.append(f"<div class='card err'>{html.escape(error)}</div>")
     if st["error"]:
         out.append(f"<div class='card err'>{html.escape(st['error'])}</div>")
         return page("".join(out))
@@ -335,17 +370,80 @@ class Handler(BaseHTTPRequestHandler):
         except KeyError:
             return ""
 
-    def _send(self, body, code=200, cookie=None):
+    def _redirect(self, location="/", cookie=None, flash=None):
+        """303 after a POST, so the browser's address bar ends up on a GET.
+
+        Without this the result page IS the POST response, and a refresh asks
+        the browser to send it again - which on this page means switching a
+        branch or restarting a service for a second time.
+        """
+        self.send_response(303)
+        self.send_header("Location", location)
+        self.send_header("Content-Length", "0")
+        self.send_header("Cache-Control", "no-store")
+        if cookie:
+            self.send_header("Set-Cookie", self._session_cookie(cookie))
+        if flash is not None:
+            self.send_header("Set-Cookie", self._flash_cookie(flash))
+        self.end_headers()
+
+    @staticmethod
+    def _session_cookie(token):
+        # SameSite=Strict is the CSRF defence; the token in each POST body is
+        # the belt to its braces.
+        return (f"{COOKIE}={token}; HttpOnly; SameSite=Strict; "
+                f"Path=/; Max-Age=86400")
+
+    @staticmethod
+    def _flash_cookie(payload):
+        """The outcome to show after the redirect, or "" to clear it."""
+        if not payload:
+            return f"{FLASH}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"
+        value = quote(json.dumps(payload)[:FLASH_MAX])
+        return (f"{FLASH}={value}; HttpOnly; SameSite=Strict; "
+                f"Path=/; Max-Age=60")
+
+    def _read_flash(self):
+        """(message, error) left by the POST that redirected here."""
+        raw = self.headers.get("Cookie")
+        if not raw:
+            return None, None
+        try:
+            data = json.loads(unquote(SimpleCookie(raw)[FLASH].value))
+        except (KeyError, ValueError):
+            return None, None
+        if not isinstance(data, dict):
+            return None, None
+        return data.get("m"), data.get("e")
+
+    def _send(self, body, code=200, cookie=None, clear_flash=False):
         self.send_response(code)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         if cookie:
-            # SameSite=Strict is the CSRF defence; the token in each POST body
-            # is the belt to its braces.
-            self.send_header("Set-Cookie",
-                             f"{COOKIE}={cookie}; HttpOnly; SameSite=Strict; "
-                             f"Path=/; Max-Age=86400")
+            self.send_header("Set-Cookie", self._session_cookie(cookie))
+        if clear_flash:
+            # Shown once: a refresh should not keep reporting a switch that
+            # happened a minute ago.
+            self.send_header("Set-Cookie", self._flash_cookie(None))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _send_logo(self):
+        path = logo_path()
+        try:
+            with open(path, "rb") as f:
+                body = f.read()
+        except (OSError, TypeError):
+            self._send(page("<div class='card err'>No logo in this "
+                            "checkout</div>"), 404)
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "image/png")
+        self.send_header("Content-Length", str(len(body)))
+        # It changes about never, and this saves 300 KB on every page view.
+        self.send_header("Cache-Control", "max-age=86400")
         self.end_headers()
         self.wfile.write(body)
 
@@ -361,13 +459,22 @@ class Handler(BaseHTTPRequestHandler):
     # -- routes
 
     def do_GET(self):
+        if self.path.split("?")[0] == "/logo.png":
+            # No token needed: it is the same logo that is painted on the
+            # front of the hardware, and the page it decorates includes the
+            # login screen.
+            self._send_logo()
+            return
         if self.path.split("?")[0] != "/":
             self._send(page("<h1>Not found</h1>"), 404)
             return
         if not self._authorized(self._cookie_token()):
             self._send(login_page(), 401)
             return
-        self._send(main_page(self.cfg, self._cookie_token()))
+        message, error = self._read_flash()
+        self._send(main_page(self.cfg, self._cookie_token(),
+                             message=message, error=error),
+                   clear_flash=bool(message or error))
 
     def do_POST(self):
         path = self.path.split("?")[0]
@@ -378,7 +485,7 @@ class Handler(BaseHTTPRequestHandler):
             if not self._authorized(token):
                 self._send(login_page("Wrong token."), 401)
                 return
-            self._send(main_page(self.cfg, token), cookie=token)
+            self._redirect("/", cookie=token)
             return
 
         if path != "/act":
@@ -394,7 +501,7 @@ class Handler(BaseHTTPRequestHandler):
 
         action = ACTIONS.get(form.get("action", [""])[0])
         if action is None:
-            self._send(main_page(self.cfg, token, error="Unknown action"), 400)
+            self._redirect("/", flash={"e": "Unknown action"})
             return
 
         # One git operation at a time; two overlapping checkouts would be a
@@ -404,7 +511,7 @@ class Handler(BaseHTTPRequestHandler):
                 message, error = action(self.cfg, form), None
             except CommandError as e:
                 message, error = None, str(e)
-        self._send(main_page(self.cfg, token, message=message, error=error))
+        self._redirect("/", flash={"m": message, "e": error})
 
 
 def load_config(path):
