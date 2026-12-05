@@ -1007,6 +1007,14 @@ lvgl:
                   src: basil_leaf
                   x: 186
                   align: LEFT_MID
+              # The page name rides in the banner, opposite the wordmark,
+              # so the body below is nothing but content.
+              - label:
+                  text: "Settings"
+                  x: -36
+                  align: RIGHT_MID
+                  text_color: ${color_text_dim}
+                  text_font: montserrat_36
         # Settings content in a flex column so it centers in either orientation.
         # The column is sized to its content, and children are clipped to it, so
         # it needs room for the knob overhang: each knob's pad_all draws 16 px
@@ -1031,10 +1039,6 @@ lvgl:
               flex_align_cross: center
               pad_row: 28
             widgets:
-              - label:
-                  text: "Settings"
-                  text_color: ${color_text}
-                  text_font: font_bold_64
               - label:
                   text: "Result display timeout"
                   text_color: ${color_text_dim}
@@ -1166,6 +1170,14 @@ lvgl:
                   src: basil_leaf
                   x: 186
                   align: LEFT_MID
+              # The page name rides in the banner, opposite the wordmark,
+              # so the body below is nothing but content.
+              - label:
+                  text: "Recent"
+                  x: -36
+                  align: RIGHT_MID
+                  text_color: ${color_text_dim}
+                  text_font: montserrat_36
         - obj:
             align: CENTER
             width: 86%
@@ -1181,16 +1193,12 @@ lvgl:
               flex_align_cross: center
               # A column flex has ONE track as wide as its widest child, and
               # the track itself is placed START unless told otherwise - so
-              # with every row hidden the title and the empty note shrank the
-              # track and sat against the left edge. The rows are width:100%,
+              # with every row hidden the empty note alone shrank the track
+              # and sat against the left edge. The rows are width:100%,
               # which is why the page only looked wrong when it was empty.
               flex_align_track: center
               pad_row: 10
             widgets:
-              - label:
-                  text: "Recent"
-                  text_color: ${color_text}
-                  text_font: font_bold_48
               - obj:
                   id: row_hist_0
                   hidden: true

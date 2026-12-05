@@ -1172,23 +1172,25 @@ lvgl:
                   src: basil_leaf
                   x: 128
                   align: LEFT_MID
-        - label:
-            text: "Settings"
-            align: TOP_MID
-            y: 88
-            text_color: ${color_text}
-            text_font: font_bold_28
+              # The page name rides in the banner, opposite the wordmark,
+              # so the body below is nothing but content.
+              - label:
+                  text: "Settings"
+                  x: -24
+                  align: RIGHT_MID
+                  text_color: ${color_text_dim}
+                  text_font: montserrat_28
         - label:
             text: "Result display timeout"
             align: TOP_MID
-            y: 140
+            y: 116
             text_color: ${color_text_dim}
             text_font: montserrat_20
         - label:
             id: lbl_setting_value
             text: "5 s"
             align: TOP_MID
-            y: 168
+            y: 144
             text_color: ${color_text}
             text_font: montserrat_28
         # 2-10 s in 1 s steps, matching the Basil app's Auto-Reset Delay slider.
@@ -1196,7 +1198,7 @@ lvgl:
         - slider:
             id: settings_slider
             align: TOP_MID
-            y: 212
+            y: 188
             width: 360
             height: 24
             min_value: 2
@@ -1225,14 +1227,14 @@ lvgl:
         - label:
             text: "Screen backlight timeout"
             align: TOP_MID
-            y: 260
+            y: 236
             text_color: ${color_text_dim}
             text_font: montserrat_20
         - label:
             id: lbl_timeout_value
             text: "1 min"
             align: TOP_MID
-            y: 288
+            y: 264
             text_color: ${color_text}
             text_font: montserrat_28
         # Seven presets (15 s, 30 s, 1 min, 2 min, 5 min, 10 min, Never); the
@@ -1240,7 +1242,7 @@ lvgl:
         - slider:
             id: timeout_slider
             align: TOP_MID
-            y: 332
+            y: 308
             width: 360
             height: 24
             min_value: 0
@@ -1320,9 +1322,17 @@ lvgl:
                   src: basil_leaf
                   x: 128
                   align: LEFT_MID
+              # The page name rides in the banner, opposite the wordmark,
+              # so the body below is nothing but content.
+              - label:
+                  text: "Recent"
+                  x: -24
+                  align: RIGHT_MID
+                  text_color: ${color_text_dim}
+                  text_font: montserrat_28
         - obj:
             align: TOP_MID
-            y: 112
+            y: 96
             width: 92%
             height: SIZE_CONTENT
             bg_opa: TRANSP
@@ -1336,16 +1346,12 @@ lvgl:
               flex_align_cross: center
               # A column flex has ONE track as wide as its widest child, and
               # the track itself is placed START unless told otherwise - so
-              # with every row hidden the title and the empty note shrank the
-              # track and sat against the left edge. The rows are width:100%,
+              # with every row hidden the empty note alone shrank the track
+              # and sat against the left edge. The rows are width:100%,
               # which is why the page only looked wrong when it was empty.
               flex_align_track: center
               pad_row: 6
             widgets:
-              - label:
-                  text: "Recent"
-                  text_color: ${color_text}
-                  text_font: montserrat_28
               - obj:
                   id: row_hist_0
                   hidden: true
