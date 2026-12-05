@@ -60,9 +60,11 @@ HISTORY_LEN = 5
 SCAN_MODES = ("consume", "opened", "discard")
 DEFAULT_SCAN_MODE = "consume"
 
-# What idle says in each mode. The mode has to be visible at the shelf: it is
-# sticky, so a user who forgot they left discard on would otherwise write off
-# everything they scan.
+# What idle says in each mode, for anything subscribed to the status topic.
+# Note the two displays do NOT use it: their firmware draws its own "Ready to
+# Scan" screen, and shows the mode as the coloured pill in the header instead.
+# That pill is what makes a sticky discard visible at the shelf; this is the
+# Pi's own description of the same state.
 _IDLE_TEXT = {
     "consume": ("Ready", "Scan an item", ""),
     "opened": ("Ready", "Scan to mark opened", "Opened mode"),
