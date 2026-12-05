@@ -162,8 +162,9 @@ change: it answers both displays' birth messages by default
 1. Use ESPHome 2026.10 or newer (ESP32-P4, the `mipi_dsi` D1001 preset and the
    `gsl3670` touch driver).
 2. Add `reterminal/reterminal-d1001.yaml` with the same `secrets.yaml` values as
-   the Indicator. If you copy it into the ESPHome dashboard's config folder,
-   copy `basil_logo.png` next to it.
+   the Indicator. The logo is downloaded from this repo at compile time, so
+   nothing needs copying next to it, but the build needs network access and the
+   repo has to stay public.
 3. Pick the orientation with the `rotation` substitution: `"0"` is portrait
    (the panel's native orientation), `"90"` or `"270"` is landscape on the
    included stand. The layout adapts to either.

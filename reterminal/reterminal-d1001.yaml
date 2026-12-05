@@ -235,8 +235,10 @@ binary_sensor:
 
 # --- Assets -------------------------------------------------------------------
 image:
+  # Downloaded at compile time from the Indicator's copy on main, so nothing
+  # needs copying into the ESPHome config folder. Needs the repo to be public.
   - platform: file
-    file: ../indicator/basil_logo.png
+    file: https://raw.githubusercontent.com/sabourinj/Basil-Capture/main/indicator/basil_logo.png
     id: basil_leaf
     resize: 104x80
     type: RGB565
