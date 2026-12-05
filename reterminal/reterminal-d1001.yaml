@@ -48,6 +48,8 @@ substitutions:
   # Token a result screen sends back when +1 is tapped, asking the Pi
   # for one more of the same. Never retained: it is an action.
   repeat_topic: basil/capture/repeat
+  # Pi -> displays, retained: the rows of the Recent page.
+  history_topic: basil/capture/history
   ready_topic: basil/capture/ready
   # --- Basil brand palette (same as the Indicator) ---
   color_bg: "0x5A3A4E"
@@ -306,6 +308,31 @@ mqtt:
           - script.execute: screen_sleep
 
   on_json_message:
+    # Recent transactions, retained, newest first.
+    - topic: ${history_topic}
+      then:
+        - lambda: |-
+            id(hist_id_0) = std::string(x["items"][0]["id"] | "");
+            id(hist_id_1) = std::string(x["items"][1]["id"] | "");
+            id(hist_id_2) = std::string(x["items"][2]["id"] | "");
+            id(hist_id_3) = std::string(x["items"][3]["id"] | "");
+            id(hist_id_4) = std::string(x["items"][4]["id"] | "");
+        - lvgl.label.update:
+            id: lbl_hist_0
+            text: !lambda 'return std::string(x["items"][0]["name"] | "");'
+        - lvgl.label.update:
+            id: lbl_hist_1
+            text: !lambda 'return std::string(x["items"][1]["name"] | "");'
+        - lvgl.label.update:
+            id: lbl_hist_2
+            text: !lambda 'return std::string(x["items"][2]["name"] | "");'
+        - lvgl.label.update:
+            id: lbl_hist_3
+            text: !lambda 'return std::string(x["items"][3]["name"] | "");'
+        - lvgl.label.update:
+            id: lbl_hist_4
+            text: !lambda 'return std::string(x["items"][4]["name"] | "");'
+        - script.execute: sync_history
     - topic: ${status_topic}
       then:
         - text_sensor.template.publish:
@@ -442,6 +469,23 @@ globals:
     type: int
     restore_value: no
     initial_value: "0"
+  # Transaction id behind each Recent row, filled from the retained
+  # history message. Empty means the row is hidden.
+  - id: hist_id_0
+    type: std::string
+    restore_value: no
+  - id: hist_id_1
+    type: std::string
+    restore_value: no
+  - id: hist_id_2
+    type: std::string
+    restore_value: no
+  - id: hist_id_3
+    type: std::string
+    restore_value: no
+  - id: hist_id_4
+    type: std::string
+    restore_value: no
 
 text_sensor:
   - platform: template
@@ -903,8 +947,292 @@ lvgl:
                     then:
                       - lambda: 'id(screen_timeout_idx) = (int) x;'
                       - script.execute: screen_sleep
+        # Recent sits beside Done, 40 px apart: 60-380 and 420-740.
         - button:
             align: BOTTOM_MID
+            x: -180
+            y: -48
+            width: 320
+            height: 96
+            radius: 48
+            bg_color: ${color_bg_dark}
+            bg_opa: COVER
+            border_width: 0
+            shadow_width: 0
+            on_click:
+              then:
+                - lvgl.page.show: history_page
+                # Reuse the Settings timer so Recent can't be left up either.
+                - script.execute: settings_autoclose
+            widgets:
+              - label:
+                  text: "Recent"
+                  align: CENTER
+                  text_color: ${color_text}
+                  text_font: font_bold_48
+        - button:
+            align: BOTTOM_MID
+            x: 180
+            y: -48
+            width: 320
+            height: 96
+            radius: 48
+            bg_color: ${color_text}
+            bg_opa: COVER
+            border_width: 0
+            shadow_width: 0
+            on_click:
+              then:
+                - lvgl.page.show: main_page
+            widgets:
+              - label:
+                  text: "Done"
+                  align: CENTER
+                  text_color: ${color_badge_text}
+                  text_font: font_bold_48
+
+    # --- Recent page ----------------------------------------------------------
+    # The last 5 transactions the Pi booked, newest first, each undoable long
+    # after its result screen has gone. Rows are fixed widgets filled from a
+    # retained MQTT message, not built at runtime: LVGL has no list to rebuild
+    # and the layout can't surprise us.
+    - id: history_page
+      bg_color: ${color_bg}
+      bg_opa: COVER
+      widgets:
+        - obj:
+            align: TOP_MID
+            width: 100%
+            height: 120
+            radius: 0
+            bg_color: ${color_bg_dark}
+            bg_opa: COVER
+            border_width: 0
+            pad_all: 0
+            scrollable: false
+            widgets:
+              - label:
+                  text: "Basil"
+                  x: 36
+                  align: LEFT_MID
+                  text_color: ${color_text}
+                  text_font: montserrat_48
+              - image:
+                  src: basil_leaf
+                  x: 186
+                  align: LEFT_MID
+        - obj:
+            align: CENTER
+            width: 86%
+            height: SIZE_CONTENT
+            bg_opa: TRANSP
+            border_width: 0
+            pad_all: 16
+            scrollable: false
+            layout:
+              type: flex
+              flex_flow: column
+              flex_align_main: center
+              flex_align_cross: center
+              pad_row: 10
+            widgets:
+              - label:
+                  text: "Recent"
+                  text_color: ${color_text}
+                  text_font: font_bold_48
+              - obj:
+                  id: row_hist_0
+                  hidden: true
+                  width: 100%
+                  height: 72
+                  bg_opa: TRANSP
+                  border_width: 0
+                  pad_all: 0
+                  scrollable: false
+                  widgets:
+                    - label:
+                        id: lbl_hist_0
+                        text: ""
+                        align: LEFT_MID
+                        width: 60%
+                        long_mode: DOT
+                        text_color: ${color_text}
+                        text_font: montserrat_36
+                    - button:
+                        id: btn_hist_0
+                        align: RIGHT_MID
+                        width: 180
+                        height: 64
+                        radius: 32
+                        bg_color: ${color_text}
+                        bg_opa: COVER
+                        border_width: 0
+                        shadow_width: 0
+                        on_click:
+                          then:
+                            # The Pi only accepts ids it published itself, so
+                            # a tap on a row it has already forgotten is a
+                            # no-op rather than a stray undo.
+                            - mqtt.publish:
+                                topic: ${undo_topic}
+                                payload: !lambda 'return id(hist_id_0);'
+                            - lvgl.page.show: main_page
+              - obj:
+                  id: row_hist_1
+                  hidden: true
+                  width: 100%
+                  height: 72
+                  bg_opa: TRANSP
+                  border_width: 0
+                  pad_all: 0
+                  scrollable: false
+                  widgets:
+                    - label:
+                        id: lbl_hist_1
+                        text: ""
+                        align: LEFT_MID
+                        width: 60%
+                        long_mode: DOT
+                        text_color: ${color_text}
+                        text_font: montserrat_36
+                    - button:
+                        id: btn_hist_1
+                        align: RIGHT_MID
+                        width: 180
+                        height: 64
+                        radius: 32
+                        bg_color: ${color_text}
+                        bg_opa: COVER
+                        border_width: 0
+                        shadow_width: 0
+                        on_click:
+                          then:
+                            # The Pi only accepts ids it published itself, so
+                            # a tap on a row it has already forgotten is a
+                            # no-op rather than a stray undo.
+                            - mqtt.publish:
+                                topic: ${undo_topic}
+                                payload: !lambda 'return id(hist_id_1);'
+                            - lvgl.page.show: main_page
+              - obj:
+                  id: row_hist_2
+                  hidden: true
+                  width: 100%
+                  height: 72
+                  bg_opa: TRANSP
+                  border_width: 0
+                  pad_all: 0
+                  scrollable: false
+                  widgets:
+                    - label:
+                        id: lbl_hist_2
+                        text: ""
+                        align: LEFT_MID
+                        width: 60%
+                        long_mode: DOT
+                        text_color: ${color_text}
+                        text_font: montserrat_36
+                    - button:
+                        id: btn_hist_2
+                        align: RIGHT_MID
+                        width: 180
+                        height: 64
+                        radius: 32
+                        bg_color: ${color_text}
+                        bg_opa: COVER
+                        border_width: 0
+                        shadow_width: 0
+                        on_click:
+                          then:
+                            # The Pi only accepts ids it published itself, so
+                            # a tap on a row it has already forgotten is a
+                            # no-op rather than a stray undo.
+                            - mqtt.publish:
+                                topic: ${undo_topic}
+                                payload: !lambda 'return id(hist_id_2);'
+                            - lvgl.page.show: main_page
+              - obj:
+                  id: row_hist_3
+                  hidden: true
+                  width: 100%
+                  height: 72
+                  bg_opa: TRANSP
+                  border_width: 0
+                  pad_all: 0
+                  scrollable: false
+                  widgets:
+                    - label:
+                        id: lbl_hist_3
+                        text: ""
+                        align: LEFT_MID
+                        width: 60%
+                        long_mode: DOT
+                        text_color: ${color_text}
+                        text_font: montserrat_36
+                    - button:
+                        id: btn_hist_3
+                        align: RIGHT_MID
+                        width: 180
+                        height: 64
+                        radius: 32
+                        bg_color: ${color_text}
+                        bg_opa: COVER
+                        border_width: 0
+                        shadow_width: 0
+                        on_click:
+                          then:
+                            # The Pi only accepts ids it published itself, so
+                            # a tap on a row it has already forgotten is a
+                            # no-op rather than a stray undo.
+                            - mqtt.publish:
+                                topic: ${undo_topic}
+                                payload: !lambda 'return id(hist_id_3);'
+                            - lvgl.page.show: main_page
+              - obj:
+                  id: row_hist_4
+                  hidden: true
+                  width: 100%
+                  height: 72
+                  bg_opa: TRANSP
+                  border_width: 0
+                  pad_all: 0
+                  scrollable: false
+                  widgets:
+                    - label:
+                        id: lbl_hist_4
+                        text: ""
+                        align: LEFT_MID
+                        width: 60%
+                        long_mode: DOT
+                        text_color: ${color_text}
+                        text_font: montserrat_36
+                    - button:
+                        id: btn_hist_4
+                        align: RIGHT_MID
+                        width: 180
+                        height: 64
+                        radius: 32
+                        bg_color: ${color_text}
+                        bg_opa: COVER
+                        border_width: 0
+                        shadow_width: 0
+                        on_click:
+                          then:
+                            # The Pi only accepts ids it published itself, so
+                            # a tap on a row it has already forgotten is a
+                            # no-op rather than a stray undo.
+                            - mqtt.publish:
+                                topic: ${undo_topic}
+                                payload: !lambda 'return id(hist_id_4);'
+                            - lvgl.page.show: main_page
+              - label:
+                  id: lbl_hist_empty
+                  text: "Nothing to undo yet"
+                  text_color: ${color_text_dim}
+                  text_font: montserrat_36
+        - button:
+            align: BOTTOM_MID
+            x: 180
             y: -48
             width: 320
             height: 96
@@ -1127,6 +1455,24 @@ script:
             - script.execute: screen_sleep
 
   # Repaint the mode pill from scan_mode_idx, after a tap or a retained value.
+  # Show a Recent row only where the Pi gave us an id.
+  - id: sync_history
+    then:
+      - lambda: |-
+          lv_obj_t* rows[] = {id(row_hist_0), id(row_hist_1), id(row_hist_2), id(row_hist_3), id(row_hist_4)};
+          std::string* ids[] = {&id(hist_id_0), &id(hist_id_1), &id(hist_id_2), &id(hist_id_3), &id(hist_id_4)};
+          bool any = false;
+          for (int i = 0; i < 5; i++) {
+            if (ids[i]->empty()) {
+              lv_obj_add_flag(rows[i], LV_OBJ_FLAG_HIDDEN);
+            } else {
+              lv_obj_clear_flag(rows[i], LV_OBJ_FLAG_HIDDEN);
+              any = true;
+            }
+          }
+          if (any) lv_obj_add_flag(id(lbl_hist_empty), LV_OBJ_FLAG_HIDDEN);
+          else     lv_obj_clear_flag(id(lbl_hist_empty), LV_OBJ_FLAG_HIDDEN);
+
   - id: sync_mode_widget
     then:
       - lvgl.label.update:

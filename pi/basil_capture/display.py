@@ -47,6 +47,11 @@ MAX_RESULT_SEC = 10
 # can reach the Pi a moment after the window closes. Honor taps for this long.
 UNDO_GRACE_SEC = 1.0
 
+# How many past transactions the Recent page offers. Five fits one screen on
+# both displays without scrolling, and the point is "I just got that wrong",
+# not a stock history - Grocy itself is the record.
+HISTORY_LEN = 5
+
 # What a scan does. Set from a display and shared over MQTT (retained), so two
 # displays always agree and the mode survives a Pi restart.
 #   consume  take it off the shelf (the default)
@@ -91,6 +96,9 @@ class Display:
         # Depth of the offline queue, retained so Home Assistant shows the
         # real figure after a restart instead of "unknown".
         self.queue_topic = cfg.get("queue_topic", "basil/capture/queue_depth")
+        # The Recent page's rows, retained so a display that boots later still
+        # gets them.
+        self.history_topic = cfg.get("history_topic", "basil/capture/history")
         self._discovery_prefix = cfg.get("discovery_prefix", "homeassistant")
         self._discovery = bool(cfg.get("discovery", True))
         self._node_id = cfg.get("client_id", "basil-capture-pi").replace("-", "_")
@@ -145,6 +153,16 @@ class Display:
         self._repeat = None
         # Set while a +1 is in flight, so a double tap adds one, not two.
         self._repeat_busy = False
+        # Recent rows whose undo is in flight. A row is removed from history
+        # only once Grocy confirms; until then this is what stops a second
+        # tap starting the same undo twice. Removing it optimistically would
+        # lose the row for good when the undo fails, leaving a transaction
+        # that still exists in Grocy with no way back to it.
+        self._undo_inflight = set()
+        # Recent transactions, newest first: [{"id": tid, "name": product}].
+        # Undoable past the result window, which is the whole point - the
+        # "wait, that was wrong" usually lands a few seconds too late.
+        self._history = []
         # Running total shown on the current result screen, and the word that
         # titles it, so a +1 republishes the same screen rather than a new one.
         self._total = 0
@@ -228,6 +246,26 @@ class Display:
                              [(t, 1) for t in self.display_avail])
             if self._ready:
                 self._announce_ready()
+
+    def _publish_history_locked(self):
+        self.client.publish(self.history_topic,
+                            json.dumps({"items": self._history}),
+                            qos=1, retain=True)
+
+    def _remember_locked(self, tid, product):
+        """Put a transaction at the top of the Recent list."""
+        self._history = ([{"id": str(tid), "name": product}] +
+                         [h for h in self._history if h["id"] != str(tid)])
+        del self._history[HISTORY_LEN:]
+        self._publish_history_locked()
+
+    def _forget_locked(self, tids):
+        """Drop transactions that have just been undone."""
+        gone = {str(t) for t in tids}
+        kept = [h for h in self._history if h["id"] not in gone]
+        if len(kept) != len(self._history):
+            self._history = kept
+            self._publish_history_locked()
 
     def publish_queue_depth(self, depth):
         """How many scans are waiting for Grocy. Retained: it is state."""
@@ -459,6 +497,8 @@ class Display:
                                 if product_id else None)
             self._repeat = ((str(self._gen), barcode, action, bool(spoiled),
                              unit, product, expires) if barcode else None)
+            if undo_id:
+                self._remember_locked(undo_id, product)
             self._publish_result_locked(title, product, remaining)
 
     def _publish_result_locked(self, title, product, remaining):
@@ -530,23 +570,39 @@ class Display:
     def _handle_undo(self, tid):
         with self._lock:
             cur = self._undo
-            if (cur is None or cur[0][-1] != tid
-                    or time.monotonic() > cur[2]):
-                # Stale tap: a newer scan replaced it, the window closed, or it
-                # was already used. Never undo something the user can't see.
-                print(f"Undo ignored (stale or expired): {tid!r}")
-                return
-            # Claim it before the slow Grocy call so a second tap can't undo
-            # the same transaction twice. The "Undone" screen replaces the
-            # result, so the shopping-list offer goes with it.
-            self._undo = None
-            self._list_offer = None
-            self._repeat = None
-            tids = list(cur[0])
-            product = cur[1]
+            if (cur is not None and cur[0][-1] == tid
+                    and time.monotonic() <= cur[2]):
+                # The live offer on the result screen. Claim it before the
+                # slow Grocy call so a second tap can't undo it twice, and
+                # take back every transaction that screen is claiming - a +1
+                # may have booked several. The "Undone" screen replaces the
+                # result, so the other offers go with it.
+                self._undo = None
+                self._list_offer = None
+                self._repeat = None
+                tids = list(cur[0])
+                product = cur[1]
+            else:
+                # A row from the Recent page. Allowed well past the result
+                # window - that is the whole point of the page - but still
+                # only for ids the Pi itself published, never an arbitrary
+                # one, and the row is claimed here so a double tap undoes it
+                # once.
+                row = next((h for h in self._history
+                            if h["id"] == str(tid)), None)
+                if row is None:
+                    print(f"Undo ignored (stale or expired): {tid!r}")
+                    return
+                if str(tid) in self._undo_inflight:
+                    print(f"Undo ignored (already running): {tid!r}")
+                    return
+                self._undo_inflight.add(str(tid))
+                tids = [str(tid)]
+                product = row["name"]
             gen = self._gen
 
         error = None
+        undone = []
         handler = self._undo_handler
         if handler is None:
             error = "Undo unavailable"
@@ -556,6 +612,7 @@ class Display:
             for one in reversed(tids):
                 try:
                     handler(one)
+                    undone.append(one)
                     print(f"Undid transaction {one} ({product})")
                 except Exception as e:  # GrocyError has a display-safe message
                     error = getattr(e, "user_message", None) or "Undo failed"
@@ -563,6 +620,10 @@ class Display:
                     break
 
         with self._lock:
+            self._undo_inflight.difference_update(str(t) for t in tids)
+            # Drop only what actually went back, whoever owns the screen now.
+            # A row whose undo failed stays put so it can be tried again.
+            self._forget_locked(undone)
             if gen != self._gen:
                 # A new scan took over the screen while Grocy was working. The
                 # undo itself went through (or failed) and is logged above, but
@@ -657,6 +718,8 @@ class Display:
             # Every offer's window restarts, so the extra unit gets the same
             # chance to be undone as the first one did.
             expires = time.monotonic() + self.result_sec + UNDO_GRACE_SEC
+            if tid:
+                self._remember_locked(tid, product)
             if self._undo and tid:
                 self._undo = (self._undo[0] + [str(tid)], product, expires)
             elif tid:

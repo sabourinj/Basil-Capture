@@ -67,12 +67,24 @@ tools/
 | `basil/capture/availability` | `online` / `offline` | Pi LWT, retained |
 | `basil/capture/indicator/availability` | `online` / `offline` | Indicator LWT |
 | `basil/capture/reterminal/availability` | `online` / `offline` | reTerminal D1001 LWT |
+| `basil/capture/history` | `{"items":[{"id","name"},...]}` | retained; rows of the Recent page |
 | `basil/capture/queue_depth` | integer | retained; scans waiting for Grocy |
 | `basil/capture/repeat` | repeat token | +1 on a result screen: one more of the same |
 | `basil/capture/settings/scan_mode` | `consume` / `opened` / `discard` | retained; what the next scan does |
 | `basil/capture/ready` | `ready` | Pi, NOT retained: scanner is open. Sent at startup and whenever a display connects; ends the Indicator's Starting Up screen |
 
 `status` is one of `idle`, `scanning`, `success`, `error`, `queued`.
+
+### Recent
+
+Undo used to last only as long as the result screen. **Settings → Recent** now
+lists the last five transactions, newest first, each with its own Undo — so the
+"wait, that was wrong" that arrives ten seconds late still has somewhere to go.
+
+The rows come from a retained MQTT message, so a display that boots later still
+gets them, and the Pi only accepts an id it published itself: a tap on a row it
+has already forgotten does nothing. A row whose undo fails stays in the list to
+be tried again.
 
 ### Home Assistant
 
