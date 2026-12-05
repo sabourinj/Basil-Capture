@@ -85,6 +85,22 @@ mqtt:
   discovery: true
   # discovery_prefix: "homeassistant"
 
+# Optional web GUI for switching branches and updating, so trying a build on
+# the real hardware doesn't need SSH. Runs as its own service
+# (basil-capture-web.service); leave this section out and it won't start.
+web_admin:
+  # REQUIRED, 8+ characters. Without it the service refuses to start: this
+  # page can change the code the Pi runs. Not your Grocy or MQTT password.
+  token: "CHANGE_ME_LONG_RANDOM"
+  # 0.0.0.0 serves the LAN. It is one shared token on a trusted network -
+  # don't forward the port.
+  host: "0.0.0.0"
+  port: 8088
+  # The unit the "Restart service" button restarts. Needs a sudoers rule;
+  # see the README. Without one the button reports that it needs a password
+  # and changes nothing.
+  service: "basil-capture"
+
 behavior:
   # HTTP timeout for a single Grocy request. Note that one scan makes TWO
   # requests - the consume POST, then a GET for the product name and remaining

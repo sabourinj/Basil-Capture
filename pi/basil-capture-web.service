@@ -1,0 +1,23 @@
+# Web admin: branch switching and updates from a browser instead of SSH.
+#
+# Deliberately a SEPARATE unit from basil-capture.service: a crash here can
+# never stop scans, and restarting the scanner from the page doesn't restart
+# the thing serving the page.
+#
+# Paths below assume /home/pi/basil-capture. Change User= and all three paths
+# to match your actual checkout - they have drifted from the real ones before.
+[Unit]
+Description=Basil Capture - web admin
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=pi
+WorkingDirectory=/home/pi/basil-capture/pi
+ExecStart=/home/pi/basil-capture/pi/venv/bin/python /home/pi/basil-capture/pi/web_admin.py -c /home/pi/basil-capture/pi/config.yaml
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

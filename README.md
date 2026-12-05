@@ -48,6 +48,8 @@ pi/                     Raspberry Pi capture service (Python)
   requirements.txt
   setup.sh              installs deps, venv, input-group membership
   basil-capture.service systemd unit
+  web_admin.py          optional web GUI: branch switch + update
+  basil-capture-web.service  its systemd unit
 indicator/
   indicator-d1.yaml     ESPHome firmware for the SenseCAP Indicator D1
   secrets.example.yaml  wifi + mqtt secrets template
@@ -199,6 +201,42 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now basil-capture
 journalctl -u basil-capture -f     # watch logs
 ```
+
+#### Optional: the web admin
+
+Switching branches on the Pi to try a build means SSH, which is tedious from a
+phone. `pi/web_admin.py` is a small page that shows the current branch and
+commit and offers fetch, branch switch, pull, restart, plus the tail of the
+service log. Python standard library only — no new dependencies.
+
+Add a `web_admin:` section to `config.yaml` with a long random `token`, then:
+
+```bash
+sudo cp basil-capture-web.service /etc/systemd/system/
+```
+
+```bash
+sudo systemctl daemon-reload && sudo systemctl enable --now basil-capture-web
+```
+
+It listens on port 8088. For the **Restart service** button to work, the user
+running it needs one narrowly scoped sudo rule — check the path first with
+`which systemctl`, then `sudo visudo -f /etc/sudoers.d/basil-capture`:
+
+```
+pi ALL=(root) NOPASSWD: /usr/bin/systemctl restart basil-capture
+```
+
+Without that rule everything else still works; the button just reports that it
+needs a password. It is a separate unit from `basil-capture.service` on
+purpose: a crash here can't stop scans, and restarting the scanner from the
+page doesn't restart the thing serving the page.
+
+**This page changes the code the Pi runs.** It refuses to start without a
+token, only accepts branch names git itself just reported, never builds a
+shell command from anything you type, and blocks an update when tracked files
+have uncommitted changes. It is still one shared password on your LAN — don't
+forward the port.
 
 ### 3. SenseCAP Indicator D1 (ESPHome)
 
