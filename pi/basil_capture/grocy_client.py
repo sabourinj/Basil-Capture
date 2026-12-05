@@ -182,6 +182,56 @@ class GrocyClient:
 
     def _lookup_product(self, barcode):
         """(name, product_id) for a barcode, raising rather than guessing."""
+        data = self._fetch_by_barcode(barcode)
+        product = (data.get("product") or {}) if isinstance(data, dict) else {}
+        pid = product.get("id")
+        if pid is None:
+            raise GrocyError("No product id", "Unknown barcode")
+        return product.get("name", barcode), str(pid)
+
+    def lookup_by_barcode(self, barcode):
+        """(name, stock_amount, product_id) - a look, and nothing booked.
+
+        Inventory mode's whole job. Unlike _product_details this raises on a
+        barcode Grocy doesn't know: here the lookup IS the result, so falling
+        back to the raw barcode would draw a screen that looks like a find.
+        """
+        data = self._fetch_by_barcode(barcode)
+        product = (data.get("product") or {}) if isinstance(data, dict) else {}
+        pid = product.get("id")
+        if pid is None:
+            raise GrocyError("No product id", "Unknown barcode")
+        return (product.get("name", barcode),
+                self._to_number(data.get("stock_amount")), str(pid))
+
+    def print_label(self, product_id):
+        """GET /stock/products/{id}/printlabel - ask Grocy to print a label.
+
+        Grocy hands the job to whatever LABEL_PRINTER_WEBHOOK it is configured
+        with, so all we learn is whether Grocy accepted it. Needs
+        FEATURE_FLAG_LABELPRINTER on the Grocy side; without it this 400s and
+        the display says so.
+        """
+        url = f"{self.base_url}/stock/products/{int(product_id)}/printlabel"
+        try:
+            with self._lock:
+                r = self.session.get(url, timeout=self.timeout)
+        except requests.Timeout:
+            raise GrocyError("Timeout", "Server timeout", server_side=True)
+        except requests.RequestException as e:
+            raise GrocyError(f"Network error: {e}", "Network error", server_side=True)
+
+        if r.status_code in (200, 204):
+            return
+        if r.status_code in (400, 404):
+            raise GrocyError(f"HTTP {r.status_code}: {self._err(r)}",
+                             "No label printer")
+        raise GrocyError(f"HTTP {r.status_code}", f"Error {r.status_code}",
+                         server_side=True)
+
+    def _fetch_by_barcode(self, barcode):
+        """The by-barcode GET, raising a friendly GrocyError on anything but
+        a product. Shared by every path that must not guess at the answer."""
         url = f"{self.base_url}/stock/products/by-barcode/{barcode}"
         try:
             with self._lock:
@@ -193,14 +243,9 @@ class GrocyClient:
 
         if r.status_code == 200:
             try:
-                data = r.json()
+                return r.json()
             except ValueError:
                 raise GrocyError("Bad lookup response", "Unknown barcode")
-            product = (data.get("product") or {}) if isinstance(data, dict) else {}
-            pid = product.get("id")
-            if pid is None:
-                raise GrocyError("No product id", "Unknown barcode")
-            return product.get("name", barcode), str(pid)
 
         if r.status_code in (400, 404):
             raise GrocyError(f"HTTP {r.status_code}", "Unknown barcode")

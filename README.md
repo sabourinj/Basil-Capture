@@ -65,17 +65,18 @@ tools/
 
 | Topic | Payload | Notes |
 |-------|---------|-------|
-| `basil/capture/status` | `{"status","title","body","badge","timeout_ms","undo_id","list_id","repeat_id","product","ts"}` | retained |
+| `basil/capture/status` | `{"status","title","body","badge","timeout_ms","undo_id","list_id","repeat_id","print_id","product","ts"}` | retained |
 | `basil/capture/availability` | `online` / `offline` | Pi LWT, retained |
 | `basil/capture/indicator/availability` | `online` / `offline` | Indicator LWT |
 | `basil/capture/reterminal/availability` | `online` / `offline` | reTerminal D1001 LWT |
 | `basil/capture/history` | `{"items":[{"id","name"},...]}` | retained; rows of the Recent page |
 | `basil/capture/queue_depth` | integer | retained; scans waiting for Grocy |
 | `basil/capture/repeat` | repeat token | +1 on a result screen: one more of the same |
-| `basil/capture/settings/scan_mode` | `consume` / `opened` / `discard` | retained; what the next scan does |
+| `basil/capture/print_label` | Grocy product id | print this product's label (Inventory results only) |
+| `basil/capture/settings/scan_mode` | `consume` / `opened` / `discard` / `inventory` | retained; what the next scan does |
 | `basil/capture/ready` | `ready` | Pi, NOT retained: scanner is open. Sent at startup and whenever a display connects; ends the Indicator's Starting Up screen |
 
-`status` is one of `idle`, `scanning`, `success`, `error`, `queued`.
+`status` is one of `idle`, `scanning`, `success`, `error`, `queued`, `found`.
 
 ### Tests
 
@@ -110,8 +111,8 @@ you'd rather define the entities yourself.
 
 ### Scan modes
 
-The header pill on the idle screen cycles what a scan does, and the Pi reads it
-fresh for every scan:
+A segmented bar at the bottom of the idle screen sets what a scan does, and the
+Pi reads it fresh for every scan:
 
 | Mode | What a scan does | Screen |
 |------|------------------|--------|
@@ -119,10 +120,23 @@ fresh for every scan:
 | Opened | marks stock opened in Grocy, consuming nothing | lavender |
 | Discard | consumes it flagged spoiled: thrown out, not used | red |
 
-The mode is retained on MQTT, so both displays and the Pi always agree, and it
-is sticky — the idle screen names it so a forgotten Discard is visible at the
-shelf. It is deliberately *not* kept in the displays' flash: a power cycle
-lands back on plain Consume.
+Consume is the primary segment — filled in plain white, since it is what a scan
+does unless somebody says otherwise. The other two carry the colour their result
+screen uses, so a mode that changes the outcome is never a quiet one.
+
+**Inventory** sits apart from those three, in its own pill, because it books
+nothing at all: a scan looks the product up and shows what it is and how many
+are in stock, and offers two buttons — add to the shopping list, or print its
+label. Printing goes through Grocy's own label printer, so Grocy needs
+`FEATURE_FLAG_LABELPRINTER` and a `LABEL_PRINTER_WEBHOOK`; without them the
+display says *No label printer* rather than failing quietly.
+
+The mode is retained on MQTT, so both displays and the Pi always agree. It is
+sticky while you work, but it resets to Consume when the screen times out and
+goes dark: Opened and Discard change what a scan does to stock, and the next
+person at the shelf shouldn't inherit one from whoever was there before. It is
+deliberately *not* kept in the displays' flash either, so a power cycle lands
+back on plain Consume.
 
 `queued` means Grocy couldn't be reached, so the scan was written to the
 Pi's on-disk queue and will be replayed when Grocy answers again. A scan

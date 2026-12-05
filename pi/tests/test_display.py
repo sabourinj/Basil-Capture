@@ -213,6 +213,66 @@ class HistoryTest(DisplayTestCase):
         self.assertEqual(self.status()["title"], "Undo failed")
 
 
+class InventoryTest(DisplayTestCase):
+    """Inventory mode books nothing: it looks the item up and offers the two
+    things you can do with it."""
+
+    def setUp(self):
+        super().setUp()
+        self.printed = []
+        self.d.set_print_handler(self.printed.append)
+
+    def test_inventory_is_a_mode_and_idle_names_it(self):
+        self.d._apply_mode("inventory")
+        self.assertEqual(self.d.scan_mode, "inventory")
+        self.assertEqual(self.status()["badge"], "Inventory mode")
+
+    def test_a_lookup_offers_the_list_and_a_label_but_no_undo(self):
+        self.d.show_scanning("123")
+        self.d.show_found("Milk", 3, product_id="p9")
+        msg = self.status()
+        self.assertEqual(msg["status"], "found")
+        self.assertEqual(msg["title"], "Found")
+        self.assertEqual(msg["badge"], "3 in stock")
+        self.assertEqual(msg["list_id"], "p9")
+        self.assertEqual(msg["print_id"], "p9")
+        self.assertEqual(msg["undo_id"], "", "a lookup books nothing to undo")
+        self.assertEqual(msg["repeat_id"], "")
+
+    def test_an_empty_shelf_is_not_reported_as_the_last_one(self):
+        # "Last available" is a consume's wording: it means the scan took it.
+        self.d.show_found("Milk", 0, product_id="p9")
+        self.assertEqual(self.status()["badge"], "None in stock")
+
+    def test_a_lookup_that_found_no_count_shows_no_pill(self):
+        self.d.show_found("Milk", None, product_id="p9")
+        self.assertEqual(self.status()["badge"], "")
+
+    def test_print_runs_once_however_often_it_is_tapped(self):
+        self.d.show_found("Milk", 3, product_id="p9")
+        self.d._handle_print("p9")
+        self.d._handle_print("p9")
+        self.assertEqual(self.printed, ["p9"])
+        self.assertEqual(self.status()["title"], "Label printed")
+
+    def test_a_product_id_the_screen_is_not_claiming_is_refused(self):
+        self.d.show_found("Milk", 3, product_id="p9")
+        self.d._handle_print("p4")
+        self.assertEqual(self.printed, [])
+
+    def test_a_refused_print_says_so(self):
+        class Refused(Exception):
+            user_message = "No label printer"
+
+        self.d.set_print_handler(
+            lambda pid: (_ for _ in ()).throw(Refused()))
+        self.d.show_found("Milk", 3, product_id="p9")
+        self.d._handle_print("p9")
+        msg = self.status()
+        self.assertEqual(msg["title"], "Not printed")
+        self.assertEqual(msg["body"], "No label printer")
+
+
 class DiscoveryTest(DisplayTestCase):
     def configs(self):
         return [(t, json.loads(p), r) for t, p, r in self.sent

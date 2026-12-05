@@ -92,6 +92,18 @@ def main():
 
     display.set_list_handler(add_to_list)
 
+    def print_label(product_id):
+        # Grocy hands the job to its own label-printer webhook, so a success
+        # here means Grocy accepted it, not that paper came out.
+        try:
+            grocy.print_label(product_id)
+        except Exception:
+            reader.beep("list_error")
+            raise
+        reader.beep("list")
+
+    display.set_print_handler(print_label)
+
     def repeat(barcode, action, spoiled, amount):
         # The +1 button on a result screen: one more of the same, with the
         # action the original scan used rather than the mode set right now.
@@ -160,20 +172,35 @@ def main():
         while pending is not None:
             barcode, pending = pending, None
             print(f"Scanned: {barcode}")
+            # Read the mode per scan, like result_sec: a display can change it
+            # between any two scans.
+            mode = display.scan_mode
             if reader.is_rejected(barcode):
                 # e.g. a URL QR code. Never sent to Grocy, but still shown as an
                 # error so the scan doesn't look like it went unnoticed.
                 print("  rejected: matches reject_patterns", file=sys.stderr)
                 display.show_error("Not a product code")
                 reader.beep("rejected")
+            elif mode == "inventory":
+                # Inventory books nothing at all: it says what the item is and
+                # offers the shopping list and a label. Nothing is queued when
+                # it fails either - a lookup that didn't happen left no stock
+                # on the shelf to account for.
+                display.show_scanning(barcode)
+                try:
+                    product, stock, product_id = grocy.lookup_by_barcode(barcode)
+                    print(f"  looked up {product} ({stock} in stock)")
+                    display.show_found(product, stock, product_id=product_id)
+                    reader.beep("success")
+                except GrocyError as e:
+                    print(f"  lookup failed: {e}", file=sys.stderr)
+                    reader.beep("server_error" if e.server_side else "error")
+                    display.show_error(e.user_message)
             else:
                 # Show "Identifying product..." BEFORE the Grocy round-trip, not
                 # after. The consume POST plus the details GET can take a second
                 # or more, and without this the screen sits on "Ready to Scan"
                 # the whole time, so a scan looks like it did nothing.
-                # Read the mode per scan, like result_sec: a display can
-                # change it between any two scans.
-                mode = display.scan_mode
                 action = "open" if mode == "opened" else "consume"
                 spoiled = g.get("spoil_on_consume", False) or mode == "discard"
                 amount = g["consume_amount"]

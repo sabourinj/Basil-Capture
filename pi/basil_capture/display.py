@@ -57,7 +57,10 @@ HISTORY_LEN = 5
 #   consume  take it off the shelf (the default)
 #   opened   mark stock opened, without consuming - Grocy's "opened" state
 #   discard  consume it, flagged spoiled: thrown out rather than used
-SCAN_MODES = ("consume", "opened", "discard")
+# "inventory" is the odd one out: it books nothing at all. A scan in that
+# mode looks the product up and offers the shopping list and a label,
+# which is why it sits apart from the other three on the displays too.
+SCAN_MODES = ("consume", "opened", "discard", "inventory")
 DEFAULT_SCAN_MODE = "consume"
 
 # What idle says in each mode, for anything subscribed to the status topic.
@@ -69,6 +72,7 @@ _IDLE_TEXT = {
     "consume": ("Ready", "Scan an item", ""),
     "opened": ("Ready", "Scan to mark opened", "Opened mode"),
     "discard": ("Ready", "Scan to discard", "Discard mode"),
+    "inventory": ("Ready", "Scan to look up", "Inventory mode"),
 }
 
 
@@ -82,6 +86,10 @@ class Status(Enum):
     # will still happen. Firmware older than this gives it the plain background
     # and still shows the title and body, which degrades acceptably.
     QUEUED = "queued"
+    # Inventory mode: the product was looked up and nothing was booked. Its own
+    # status rather than a success, so the displays can colour it neutrally -
+    # green here would claim a change that did not happen.
+    FOUND = "found"
 
 
 class Display:
@@ -95,6 +103,7 @@ class Display:
         self.scan_mode_topic = cfg.get("scan_mode_topic",
                                        "basil/capture/settings/scan_mode")
         self.repeat_topic = cfg.get("repeat_topic", "basil/capture/repeat")
+        self.print_topic = cfg.get("print_topic", "basil/capture/print_label")
         # Depth of the offline queue, retained so Home Assistant shows the
         # real figure after a restart instead of "unknown".
         self.queue_topic = cfg.get("queue_topic", "basil/capture/queue_depth")
@@ -172,11 +181,15 @@ class Display:
         # (product_id, product, expires_monotonic) for the one scan that can
         # currently be added to the shopping list, or None. Same window as undo.
         self._list_offer = None
+        # (product_id, product, expires_monotonic) for the Inventory result on
+        # screen, or None: the label the print button would print.
+        self._print_offer = None
         # While a timed result that main.py doesn't know about ("Undone") is
         # up, show_idle() is a no-op until this passes; the timer below ends it.
         self._hold_until = 0.0
         self._undo_handler = None
         self._list_handler = None
+        self._print_handler = None
         self._repeat_handler = None
 
         self.client = mqtt.Client(
@@ -214,6 +227,14 @@ class Display:
         """
         self._list_handler = handler
 
+    def set_print_handler(self, handler):
+        """handler(product_id) asks Grocy to print that product's label.
+
+        Same contract as set_list_handler: raise on failure, ideally with a
+        `user_message`.
+        """
+        self._print_handler = handler
+
     def set_repeat_handler(self, handler):
         """handler(barcode, action, spoiled, amount) repeats the last scan.
 
@@ -244,7 +265,8 @@ class Display:
             client.subscribe([(self.undo_topic, 1), (self.list_topic, 1),
                               (self.setting_topic, 1),
                               (self.scan_mode_topic, 1),
-                              (self.repeat_topic, 1)] +
+                              (self.repeat_topic, 1),
+                              (self.print_topic, 1)] +
                              [(t, 1) for t in self.display_avail])
             if self._ready:
                 self._announce_ready()
@@ -374,6 +396,13 @@ class Display:
                 return
             threading.Thread(target=self._handle_repeat, args=(payload,),
                              daemon=True).start()
+        elif msg.topic == self.print_topic:
+            # An action, like the rest: never replay a retained one.
+            if msg.retain:
+                print("Ignoring retained print message")
+                return
+            threading.Thread(target=self._handle_print, args=(payload,),
+                             daemon=True).start()
         elif msg.topic == self.list_topic:
             # Same reasoning as undo: an action, so never replay a retained one.
             if msg.retain:
@@ -409,7 +438,7 @@ class Display:
                 self._publish_idle_locked()
 
     def _publish(self, status, title, body, badge="", timeout_ms=0, undo_id="",
-                 list_id="", repeat_id="", product=""):
+                 list_id="", repeat_id="", product="", print_id=""):
         # "badge", "timeout_ms", "undo_id" and "list_id" are always present, even when
         # empty/zero. The Indicator reads them with defaulting accessors anyway,
         # but emitting them unconditionally keeps retained messages from older
@@ -438,6 +467,9 @@ class Display:
             # use `body`; this is for Home Assistant, which would otherwise
             # have to dig the name back out of the body in a template.
             "product": product,
+            # Product id the print button sends back, "" to hide it. Only
+            # Inventory results carry one.
+            "print_id": print_id,
             "ts": int(time.time()),
         })
         self.client.publish(self.topic, payload, qos=1, retain=True)
@@ -451,6 +483,7 @@ class Display:
         self._gen += 1
         self._undo = None
         self._list_offer = None
+        self._print_offer = None
         self._repeat = None
         self._total = 0
         self._hold_until = 0.0
@@ -519,6 +552,40 @@ class Display:
                       list_id=self._list_offer[0] if self._list_offer else "",
                       repeat_id=self._repeat[0] if self._repeat else "",
                       product=product)
+
+    def show_found(self, product, remaining=None, product_id=None):
+        """Inventory mode's result: what this is and how many are on the shelf.
+
+        Nothing has been booked - this is a lookup. The screen offers the two
+        things the Basil app offers here: put it on the shopping list, or
+        print its label.
+        """
+        with self._lock:
+            self._supersede()
+            expires = time.monotonic() + self.result_sec + UNDO_GRACE_SEC
+            self._title = "Found"
+            offer = (str(product_id), product, expires) if product_id else None
+            self._list_offer = offer
+            self._print_offer = offer
+            self._publish(Status.FOUND, "Found", product,
+                          badge=self._in_stock_badge(remaining),
+                          timeout_ms=self.result_ms,
+                          list_id=offer[0] if offer else "",
+                          print_id=offer[0] if offer else "",
+                          product=product)
+
+    @staticmethod
+    def _in_stock_badge(remaining):
+        """The stock pill for a lookup, worded for a shelf nobody just took
+        from: "Last available" would be a non sequitur here, and 0 means the
+        shelf is empty right now rather than emptied by this scan.
+        """
+        if remaining is None:
+            return ""
+        if remaining <= 0:
+            return "None in stock"
+        remaining = int(remaining) if remaining == int(remaining) else remaining
+        return f"{remaining} in stock"
 
     @staticmethod
     def _stock_badge(remaining):
@@ -649,6 +716,7 @@ class Display:
             # consume after putting it on the list is the rare case, and the
             # list entry would be left behind anyway.
             self._list_offer = None
+            self._print_offer = None
             self._undo = None
             self._repeat = None
             product = cur[1]
@@ -673,6 +741,42 @@ class Display:
                 self._show_timed_locked(Status.ERROR, "Not added", error, gen)
             else:
                 self._show_timed_locked(Status.SUCCESS, "Added to list",
+                                        product, gen)
+
+    def _handle_print(self, product_id):
+        """Print this product's label. Same shape as _handle_list: claim the
+        offer first so a double tap prints once, then replace the screen with
+        what happened.
+        """
+        with self._lock:
+            cur = self._print_offer
+            if cur is None or cur[0] != product_id or time.monotonic() > cur[2]:
+                print(f"Print ignored (stale or expired): {product_id!r}")
+                return
+            self._print_offer = None
+            self._list_offer = None
+            product = cur[1]
+            gen = self._gen
+
+        error = None
+        handler = self._print_handler
+        if handler is None:
+            error = "Printing unavailable"
+        else:
+            try:
+                handler(product_id)
+                print(f"Printed a label for product {product_id} ({product})")
+            except Exception as e:
+                error = getattr(e, "user_message", None) or "Couldn't print"
+                print(f"Print failed for {product_id}: {e}")
+
+        with self._lock:
+            if gen != self._gen:
+                return  # a newer scan owns the screen now
+            if error:
+                self._show_timed_locked(Status.ERROR, "Not printed", error, gen)
+            else:
+                self._show_timed_locked(Status.SUCCESS, "Label printed",
                                         product, gen)
 
     # ------------------------------------------------------------- repeat
