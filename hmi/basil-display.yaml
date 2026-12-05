@@ -2,11 +2,11 @@
 # Basil Capture - shared display logic (ESPHome package)
 # =============================================================================
 # Everything both status displays do, in one place. The SenseCAP Indicator D1
-# (indicator/indicator-d1.yaml, 480x480, ESP32-S3) and the reTerminal D1001
-# (reterminal/reterminal-d1001.yaml, 800x1280, ESP32-P4) each pull this in:
+# (indicator-d1.yaml, 480x480, ESP32-S3) and the reTerminal D1001
+# (reterminal-d1001.yaml, 800x1280, ESP32-P4) each pull this in:
 #
 #   packages:
-#     basil_display: !include ../common/basil-display.yaml
+#     basil_display: !include basil-display.yaml
 #
 # Why this file exists: the two configs were maintained by hand in lockstep,
 # and every display change had to be written twice - the Recent page, the mode

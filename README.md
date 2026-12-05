@@ -51,14 +51,12 @@ pi/                     Raspberry Pi capture service (Python)
   basil-capture.service systemd unit
   web_admin.py          optional web GUI: branch switch, update, MQTT view
   basil-capture-web.service  its systemd unit
-common/
+hmi/                    the displays' firmware
   basil-display.yaml    shared ESPHome package: the logic both displays run
-indicator/
   indicator-d1.yaml     SenseCAP Indicator D1: its hardware and its LVGL layout
-  secrets.example.yaml  wifi + mqtt secrets template
-reterminal/
   reterminal-d1001.yaml reTerminal D1001: its hardware and its LVGL layout
-  secrets.example.yaml  same secrets as the Indicator
+  secrets.example.yaml  wifi + mqtt secrets template
+  basil_logo.png        the sprig in every banner
 tools/
   test_publish.py       fake status publisher to test the screen alone
   test_beep.py          plays SSI beep tones on the scanner
@@ -299,12 +297,12 @@ forward the port.
 
 ### 3. The displays: one shared package, two device files
 
-Both displays run the same firmware logic out of `common/basil-display.yaml`,
+Both displays run the same firmware logic out of `hmi/basil-display.yaml`,
 an ESPHome package that each device file pulls in:
 
 ```yaml
 packages:
-  basil_display: !include ../common/basil-display.yaml
+  basil_display: !include basil-display.yaml
 ```
 
 That package holds everything a display *does* — the MQTT topics and their
@@ -325,7 +323,7 @@ blocks. Rename one in a device file and that device's build fails, which is the
 point: the mistake can't reach the other display.
 
 Because the two files are built from their folders in this repo, build them
-from a checkout (`esphome run indicator/indicator-d1.yaml`) rather than by
+from a checkout (`esphome run hmi/indicator-d1.yaml`) rather than by
 pasting a single file into the ESPHome dashboard — the `!include` above is
 relative to the device file. If you do work from a dashboard with no checkout,
 swap the include for ESPHome's remote-package form, which fetches the same file
@@ -336,22 +334,22 @@ reTerminal's logo):
 packages:
   basil_display:
     url: https://github.com/sabourinj/Basil-Capture
-    files: [common/basil-display.yaml]
+    files: [hmi/basil-display.yaml]
     ref: main
 ```
 
 ### 3a. SenseCAP Indicator D1 (ESPHome)
 
-1. Build `indicator/indicator-d1.yaml` from a checkout of this repo, so the
-   `common/` package next to it is found.
-2. Merge `indicator/secrets.example.yaml` into your ESPHome `secrets.yaml`
+1. Build `hmi/indicator-d1.yaml` from a checkout of this repo, so the
+   package next to it is found.
+2. Merge `hmi/secrets.example.yaml` into your ESPHome `secrets.yaml`
    with real Wi-Fi + MQTT values (same broker/creds as the Pi).
 3. **First flash over USB-C** (the port on the *bottom* of the unit). After
    that, updates go over the air.
 
 ### 3b. Optional: reTerminal D1001 (8" display)
 
-`reterminal/reterminal-d1001.yaml` is the same status display at 8", for a
+`hmi/reterminal-d1001.yaml` is the same status display at 8", for a
 station where the Indicator is too small. It speaks the same MQTT protocol, so
 it can run next to the Indicator or replace it, and the Pi needs no config
 change: it answers both displays' birth messages by default
@@ -359,8 +357,8 @@ change: it answers both displays' birth messages by default
 
 1. Use ESPHome 2026.10 or newer (ESP32-P4, the `mipi_dsi` D1001 preset and the
    `gsl3670` touch driver).
-2. Build `reterminal/reterminal-d1001.yaml` with the same `secrets.yaml` values
-   as the Indicator, again from a checkout so `common/` is found. The logo is
+2. Build `hmi/reterminal-d1001.yaml` with the same `secrets.yaml` values
+   as the Indicator, again from a checkout. The logo is
    downloaded from this repo at compile time, so nothing needs copying next to
    it, but the build needs network access and the repo has to stay public.
 3. Pick the orientation with the `rotation` substitution: `"0"` is portrait

@@ -383,9 +383,12 @@ POLL_JS = """
 """ % POLL_MS
 
 
-# The displays' logo, served from the checkout so a pull updates it here
-# too. Either copy will do - they are the same file.
-LOGO_CANDIDATES = (os.path.join(REPO, "reterminal", "basil_logo.png"),
+# The displays' logo, served from the checkout so a pull updates it here too.
+# The older paths are still tried: the firmware moved into hmi/ when the two
+# displays became one config, and a Pi that has not pulled since still has the
+# logo under its old name.
+LOGO_CANDIDATES = (os.path.join(REPO, "hmi", "basil_logo.png"),
+                   os.path.join(REPO, "reterminal", "basil_logo.png"),
                    os.path.join(REPO, "indicator", "basil_logo.png"))
 
 

@@ -1,123 +1,85 @@
 # =============================================================================
-# Basil Capture - reTerminal D1001 Status Display (ESPHome)
+# Basil Capture - SenseCAP Indicator D1 Status Display (ESPHome)
 # =============================================================================
-# An 8" (800x1280, ESP32-P4) second display for Basil Capture. It can run
-# alongside the SenseCAP Indicator or replace it.
+# The 4" (480x480, ESP32-S3) status display for Basil Capture.
 #
-# This file is the reTerminal's half of the firmware, and only its half: the
+# This file is the Indicator's half of the firmware, and only its half: the
 # chip and the hardware it is wired to, plus the LVGL widget tree laid out for
-# an 800x1280 panel. Everything it DOES - the MQTT topics, the state it keeps,
+# a 480x480 screen. Everything it DOES - the MQTT topics, the state it keeps,
 # refresh_screen and the rest of the screen logic - lives in
-# common/basil-display.yaml, which the Indicator includes too. The two
-# displays therefore behave identically by construction rather than by
-# somebody remembering to make the same edit twice.
+# basil-display.yaml, which the reTerminal D1001 includes too. That is
+# the point of the split: a change to how a display behaves is written once.
 #
 # So this file owns:
-#   - esp32:/psram:/esp_ldo:/esp32_hosted:/i2c:/xl9535:/switch:/display:/
-#     touchscreen:/binary_sensor:
-#   - mqtt: broker/username/password, plus the one subscription that is this
-#     display's alone (see below)
-#   - lvgl:, every widget, at this panel's sizes and fonts
+#   - esp32:/psram:/spi:/pca9554:/i2c:/display:/touchscreen:/binary_sensor:
+#   - mqtt: broker/username/password, read from this folder's secrets.yaml
+#   - lvgl:, every widget, at this screen's sizes and fonts
 #   - the handful of substitutions the shared package asks each device for
 #
 # The widget ids below are the contract with that package: it shows, hides and
 # writes to them by name. Renaming one here breaks this build (and only this
 # one), which is the failure we want.
 #
-# What differs from the Indicator, beyond size:
-#   - Its birth/LWT topic is basil/capture/reterminal/availability. The Pi
-#     answers any display's birth message with a fresh "ready" (see
-#     display_availability_topics in pi/config.example.yaml).
-#   - It FOLLOWS the retained result_sec setting instead of pushing its own, so
-#     two displays never fight over it (owns_result_sec below). Moving the
-#     slider here still publishes the new value, and the Indicator's slider
-#     simply isn't updated until its next reboot.
-#   - The layout uses alignment rather than fixed coordinates, so it works in
-#     portrait (rotation 0, the panel's native orientation) and landscape
-#     (rotation 90/270, which is how the included stand holds it).
+# Screen sleep: the backlight turns off after the Settings page's "Screen
+# timeout" of quiet (15 s - 10 min, or Never; default 1 min) and wakes on a
+# scan, a touch, or the top user button (GPIO38). It stays on for as long as a
+# scanning/success/error screen is showing.
 #
-# Hardware config comes from the ESPHome display/touch presets for this board
-# and the community thread "Home Assistant with Seeed D1001". Two values there
-# are marked UNVERIFIED below; check them first if the screen stays dark.
-#
-# Needs a recent ESPHome (2026.10+): ESP32-P4, esp32_hosted, the mipi_dsi
-# SEEED-RETERMINAL-D1001 preset and the gsl3670 touch driver.
-#
-# First flash over USB-C; afterwards OTA.
+# First flash over USB-C (bottom port); afterwards OTA.
 # =============================================================================
 
 packages:
-  basil_display: !include ../common/basil-display.yaml
+  basil_display: !include basil-display.yaml
 
 substitutions:
-  name: basil-capture-reterminal
-  friendly_name: Basil Capture reTerminal
-  # 0 = portrait (native). 90 or 270 = landscape on the included stand.
-  # If taps land in the wrong place after changing this, see touchscreen:.
-  rotation: "0"
+  name: basil-capture-indicator
+  friendly_name: Basil Capture Indicator
   # This display's own birth/LWT topic. The Pi answers it with a fresh
   # "ready" (display_availability_topics in pi/config.example.yaml). Every
   # other topic comes from the shared package.
-  self_availability_topic: basil/capture/reterminal/availability
-  # This display follows the result-screen time rather than owning it: it
-  # never pushes its stored value at the Pi, and instead takes whatever is
-  # retained on ${result_sec_topic} (the subscription further down). The
-  # Indicator is the one that owns it.
-  owns_result_sec: "false"
+  self_availability_topic: basil/capture/indicator/availability
+  # The Indicator owns the result-screen time: it publishes its stored value
+  # whenever the Pi comes online, so after a Pi restart its setting is the one
+  # that wins. The reTerminal follows that value rather than pushing its own.
+  owns_result_sec: "true"
   # Where refresh_screen re-anchors the text column and the footer after each
   # text change. These have to match the lvgl: layout further down - move a
   # widget there and this moves with it.
-  status_group_dy: "60"
-  footer_dy: "-32"
+  status_group_dy: "24"
+  footer_dy: "-16"
 
 esphome:
   name: ${name}
   friendly_name: ${friendly_name}
-  min_version: 2026.10.0
+  min_version: 2024.6.0
   name_add_mac_suffix: false
+  platformio_options:
+    board_build.flash_mode: dio
   # on_boot is in the shared package: it is all script.execute calls into the
   # logic that lives there.
 
-# --- ESP32-P4 -----------------------------------------------------------------
+# ESP32-S3 with octal PSRAM. The display will NOT initialize without PSRAM
+# configured correctly - this is the usual cause of a black/backlight-off screen.
 esp32:
-  variant: esp32p4
-  flash_size: 32MB
-  cpu_frequency: 360MHz
-  # UNVERIFIED for production units: the community configs set this because
-  # early D1001s ship with pre-v3 P4 silicon. If the build or boot fails, try
-  # false.
-  engineering_sample: true
+  board: esp32-s3-devkitc-1
+  variant: esp32s3
+  flash_size: 8MB
   framework:
     type: esp-idf
-    advanced:
-      enable_idf_experimental_features: true
-      execute_from_psram: false
     sdkconfig_options:
-      CONFIG_ESP32P4_CACHE_L2_CACHE_SIZE_512KB: "y"
+      CONFIG_ESPTOOLPY_FLASHSIZE_8MB: "y"
+      CONFIG_ESP32S3_DEFAULT_CPU_FREQ_240: "y"
+      CONFIG_ESP32S3_DATA_CACHE_64KB: "y"
+      CONFIG_SPIRAM_FETCH_INSTRUCTIONS: "y"
+      CONFIG_SPIRAM_RODATA: "y"
 
 psram:
-  speed: 200MHz
-
-# Powers the MIPI-DSI PHY.
-esp_ldo:
-  - channel: 3
-    voltage: 2.5V
+  mode: octal
+  speed: 80MHz
 
 logger:
   level: INFO
-  hardware_uart: USB_SERIAL_JTAG
-
-# Wi-Fi comes from the onboard ESP32-C6 over SDIO.
-esp32_hosted:
-  variant: ESP32C6
-  active_high: true
-  clk_pin: GPIO11
-  cmd_pin: GPIO6
-  d0_pin: GPIO7
-  d1_pin: GPIO8
-  d2_pin: GPIO9
-  d3_pin: GPIO10
-  reset_pin: GPIO13
+  hardware_uart: UART0
 
 wifi:
   ssid: !secret wifi_ssid
@@ -127,187 +89,134 @@ wifi:
 
 captive_portal:
 
+# Basil sprig logo (full-color, source is 804x615). RGB565 + alpha_channel
+# keeps the PNG's anti-aliased transparency instead of flattening to one
+# color, so no image_recolor is applied when it's drawn.
+image:
+  - platform: file
+    file: basil_logo.png
+    id: basil_leaf
+    resize: 63x48
+    type: RGB565
+    transparency: alpha_channel
+
+# Bold weight for the screen title (lbl_title). LVGL's built-in montserrat_*
+# fonts only come in one weight, so this one is pulled from Google Fonts at
+# compile time. glyphs is all of printable ASCII on purpose: any character
+# missing here renders as a blank.
+font:
+  - file:
+      type: gfonts
+      family: Montserrat
+      weight: 700
+    id: font_bold_28
+    size: 28
+    bpp: 4
+    glyphs: " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"
+  # Material icons for the header buttons, pulled from Google Fonts at compile
+  # time (first build downloads the font; ESPHome caches it afterwards). Only
+  # the glyphs we draw are kept, so it costs almost nothing in flash.
+  #   e8b8 = settings (gear)    e166 = undo    e854 = add_shopping_cart
+  #   e8b3 = history (Recent)    e8ad = print (label)
+  - file: "gfonts://Material+Symbols+Outlined"
+    id: font_icons
+    size: 32
+    bpp: 4
+    glyphs: ["\U0000e8b8", "\U0000e166", "\U0000e854", "\U0000e8b3",
+             "\U0000e8ad"]
+
 ota:
   - platform: esphome
 
-# --- Buses and IO expander ----------------------------------------------------
+# --- MQTT -------------------------------------------------------------------
+# Only the connection is here. Every subscription, every handler and every
+# topic published back to the Pi is in the shared package. These three lines
+# cannot move there with the rest: !secret is resolved against the folder of
+# the file being built, so they have to sit next to this folder's secrets.yaml.
+mqtt:
+  broker: !secret mqtt_broker
+  username: !secret mqtt_username
+  password: !secret mqtt_password
+
+# --- Display stack ----------------------------------------------------------
 i2c:
-  - id: lcd_i2c
-    sda:
-      number: GPIO37
-      ignore_strapping_warning: true
-    scl:
-      number: GPIO38
-      ignore_strapping_warning: true
-    frequency: 400kHz
-    scan: false
-  - id: misc_i2c
-    sda: GPIO20
-    scl: GPIO21
-    frequency: 400kHz
+  - id: bus_a
+    sda: GPIO39
+    scl: GPIO40
     scan: false
 
-xl9535:
-  - id: expander
-    i2c_id: misc_i2c
+# SPI bus used to send the display's init sequence at boot. Required by the
+# mipi_rgb driver even though pixel data runs over the parallel RGB bus.
+spi:
+  - id: lcd_spi
+    clk_pin: GPIO41
+    mosi_pin: GPIO48
+    miso_pin: GPIO47
+
+pca9554:
+  - id: pca9554a_device
     address: 0x20
+    pin_count: 16
+    i2c_id: bus_a
 
-# Expander lines that must be held on. internal: true keeps them out of MQTT
-# discovery.
-switch:
-  # UNVERIFIED pin numbers (from one community post): LCD power enables. If
-  # the backlight comes on but the panel stays black, these are the suspects.
-  - platform: gpio
-    id: lcd_power_en
-    internal: true
-    pin:
-      xl9535: expander
-      number: 0
-    restore_mode: ALWAYS_ON
-  - platform: gpio
-    id: lcd_power_en2
-    internal: true
-    pin:
-      xl9535: expander
-      number: 7
-    restore_mode: ALWAYS_ON
-  # Keeps the unit powered when it runs from its battery.
-  - platform: gpio
-    id: power_hold
-    internal: true
-    pin:
-      xl9535: expander
-      number: 10
-    restore_mode: ALWAYS_ON
-
-# --- Display, backlight, touch ------------------------------------------------
 display:
-  - platform: mipi_dsi
-    model: SEEED-RETERMINAL-D1001
-    id: d1001_display
+  - platform: mipi_rgb
+    model: SEEED-INDICATOR-D1
+    id: sensecap_display
     update_interval: never
     auto_clear_enabled: false
-
-output:
-  - platform: ledc
-    id: backlight_output
-    pin: GPIO14
-    frequency: 1220Hz
 
 light:
   - platform: monochromatic
     id: backlight
     output: backlight_output
     default_transition_length: 0s
-    gamma_correct: 1.0
     restore_mode: ALWAYS_ON
 
-# The preset sets pins and calibration. If taps land mirrored or rotated after
-# changing ${rotation}, add a transform: here (swap_xy / mirror_x / mirror_y).
+output:
+  - platform: ledc
+    id: backlight_output
+    pin:
+      number: GPIO45
+      ignore_strapping_warning: true
+    frequency: 100Hz
+
+# --- Touch + screen wake inputs ---------------------------------------------
+# LVGL picks this touchscreen up automatically: with a single touchscreen no
+# `touchscreens:` entry is needed under lvgl:. Every release also wakes the
+# backlight. The mirror transform is the one the ESPHome device page uses for
+# this board; it has to match the display so taps land on the buttons. If taps
+# land on the opposite side of the screen, flip these.
 touchscreen:
-  - platform: gsl3670
-    id: d1001_touchscreen
-    i2c_id: lcd_i2c
-    model: SEEED-RETERMINAL-D1001
+  - platform: ft5x06
+    id: sensecap_touchscreen
+    transform:
+      mirror_x: true
+      mirror_y: true
     on_release:
       then:
         - light.turn_on: backlight
         - script.execute: screen_sleep
 
-# BOOT button on the back: wakes the screen like the Indicator's top button.
+# User button on top of the unit (GPIO38, normally high, so inverted).
+# internal: true keeps it out of MQTT discovery / Home Assistant.
 binary_sensor:
   - platform: gpio
-    id: wake_button
+    id: user_button
+    name: "User Button"
     internal: true
     pin:
-      number: GPIO35
+      number: GPIO38
       inverted: true
-      mode:
-        input: true
-        pullup: true
     on_press:
       then:
         - light.turn_on: backlight
         - script.execute: screen_sleep
 
-# --- Assets -------------------------------------------------------------------
-image:
-  # Downloaded at compile time from this folder's copy on main, so nothing
-  # needs copying into the ESPHome config folder. Needs the repo to be public.
-  - platform: file
-    file: https://raw.githubusercontent.com/sabourinj/Basil-Capture/main/reterminal/basil_logo.png
-    id: basil_leaf
-    resize: 104x80
-    type: RGB565
-    transparency: alpha_channel
-
-# Regular text uses LVGL's built-in montserrat_32/36/48. Bold and icons come
-# from Google Fonts at compile time.
-font:
-  - file:
-      type: gfonts
-      family: Montserrat
-      weight: 700
-    id: font_bold_64
-    size: 64
-    bpp: 4
-    glyphs: " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"
-  - file:
-      type: gfonts
-      family: Montserrat
-      weight: 700
-    id: font_bold_48
-    size: 48
-    bpp: 4
-    glyphs: " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"
-  #   e8b8 = settings    e166 = undo    e854 = add_shopping_cart
-  #   e8b3 = history (Recent)    e8ad = print (label)
-  - file: "gfonts://Material+Symbols+Outlined"
-    id: font_icons
-    size: 56
-    bpp: 4
-    glyphs: ["\U0000e8b8", "\U0000e166", "\U0000e854", "\U0000e8b3",
-             "\U0000e8ad"]
-
-# --- MQTT ---------------------------------------------------------------------
-# The connection, plus the one subscription that is this display's alone.
-# Every other topic, and all the handlers, are in the shared package.
-# broker/username/password cannot move there with them: !secret is resolved
-# against the folder of the file being built, so they have to sit next to this
-# folder's secrets.yaml.
-mqtt:
-  broker: !secret mqtt_broker
-  username: !secret mqtt_username
-  password: !secret mqtt_password
-
-  # Follow the shared result-screen time, whoever set it (this slider, the
-  # Indicator's, or a retained value from before we booted). This is the other
-  # half of owns_result_sec: the owner publishes its stored value whenever the
-  # Pi comes online, and a follower takes whatever is on the broker.
-  #
-  # ESPHome concatenates this list with the package's, so this is an extra
-  # subscription alongside the shared ones, not a replacement for them.
-  on_message:
-    - topic: ${result_sec_topic}
-      then:
-        - lambda: |-
-            int v = atoi(x.c_str());
-            if (v < 2 || v > 10) return;
-            if (v != id(result_sec_setting)) {
-              ESP_LOGI("basil", "Result screen time follows broker: %d s", v);
-              id(result_sec_setting) = v;
-            }
-        - script.execute: sync_settings_widgets
-
-# --- LVGL UI ------------------------------------------------------------------
-# Everything is positioned by alignment and percentages, not absolute x/y, so
-# the same layout fits 800x1280 portrait and 1280x800 landscape.
+# --- LVGL UI ----------------------------------------------------------------
 lvgl:
   displays:
-    - d1001_display
-  rotation: ${rotation}
-  # Without this the panel shows red/green/blue swapped.
-  byte_order: little_endian
+    - sensecap_display
   pages:
     - id: main_page
       bg_color: 0x000000
@@ -315,78 +224,78 @@ lvgl:
       widgets:
         - obj:
             id: bg_panel
-            align: CENTER
-            width: 100%
-            height: 100%
+            x: 0
+            y: 0
+            width: 480
+            height: 480
             radius: 0
             bg_color: ${color_bg}
             bg_opa: COVER
             border_width: 0
             pad_all: 0
-            scrollable: false
             widgets:
-              # --- Header banner ---
+              # --- Header banner (darker purple, Basil + leaf) ---
               - obj:
                   id: header_bar
-                  align: TOP_MID
-                  width: 100%
-                  height: 120
+                  x: 0
+                  y: 0
+                  width: 480
+                  height: 72
                   radius: 0
                   bg_color: ${color_bg_dark}
                   bg_opa: COVER
                   border_width: 0
                   pad_all: 0
-                  scrollable: false
                   widgets:
                     - label:
                         id: lbl_brand
                         text: "Basil"
-                        x: 36
+                        x: 24
                         align: LEFT_MID
                         text_color: ${color_text}
-                        text_font: montserrat_48
+                        text_font: montserrat_28
                     - image:
                         id: img_leaf
                         src: basil_leaf
-                        x: 186
+                        x: 128
                         align: LEFT_MID
-                    # Top-right slot: Settings while idle, Undo after an
-                    # undoable success - never both (refresh_screen decides).
-                    # 96x96 targets around 56 px icons.
+                    # Top-right slot: "Settings" while idle, "Undo" after a
+                    # scan that can be undone - never both (refresh_screen
+                    # decides). Both start hidden; the boot refresh shows the
+                    # right one. Each is a 56x56 touch target around a 32 px icon.
                     - button:
                         id: btn_settings
                         hidden: true
                         align: RIGHT_MID
-                        x: -20
-                        width: 96
-                        height: 96
-                        radius: 48
+                        x: -12
+                        width: 56
+                        height: 56
+                        radius: 28
                         bg_opa: TRANSP
                         border_width: 0
                         shadow_width: 0
                         on_click:
                           then:
-                            - script.execute: sync_settings_widgets
                             - lvgl.page.show: settings_page
                             - script.execute: settings_autoclose
                         widgets:
                           - label:
-                              text: "\U0000e8b8"
+                              text: "\U0000e8b8"   # settings
                               align: CENTER
                               text_color: ${color_text}
                               text_font: font_icons
                     # Recent, idle only: the last 5 transactions, each one
-                    # still undoable. It sits in the cart's slot (x 548-644, a
-                    # 40 px gap from the gear, the same spacing as undo/cart):
+                    # still undoable. It sits in the cart's slot (x 332-388, a
+                    # 24 px gap from the gear, the same spacing as undo/cart):
                     # the cart is only up on a success, where this is hidden.
                     - button:
                         id: btn_recent
                         hidden: true
                         align: RIGHT_MID
-                        x: -156
-                        width: 96
-                        height: 96
-                        radius: 48
+                        x: -92
+                        width: 56
+                        height: 56
+                        radius: 28
                         bg_opa: TRANSP
                         border_width: 0
                         shadow_width: 0
@@ -398,7 +307,7 @@ lvgl:
                             - script.execute: settings_autoclose
                         widgets:
                           - label:
-                              text: "\U0000e8b3"
+                              text: "\U0000e8b3"   # history
                               align: CENTER
                               text_color: ${color_text}
                               text_font: font_icons
@@ -406,10 +315,10 @@ lvgl:
                         id: btn_undo
                         hidden: true
                         align: RIGHT_MID
-                        x: -20
-                        width: 96
-                        height: 96
-                        radius: 48
+                        x: -12
+                        width: 56
+                        height: 56
+                        radius: 28
                         bg_opa: TRANSP
                         border_width: 0
                         shadow_width: 0
@@ -418,26 +327,29 @@ lvgl:
                             - mqtt.publish:
                                 topic: ${undo_topic}
                                 payload: !lambda 'return id(scan_undo_id).state;'
+                            # Hide at once so a second tap can't send it
+                            # twice. The cart goes too: the Pi replaces this
+                            # result with "Undone".
                             - lambda: |-
                                 lv_obj_add_flag(id(btn_undo), LV_OBJ_FLAG_HIDDEN);
                                 lv_obj_add_flag(id(btn_list), LV_OBJ_FLAG_HIDDEN);
                                 lv_obj_add_flag(id(btn_repeat), LV_OBJ_FLAG_HIDDEN);
                         widgets:
                           - label:
-                              text: "\U0000e166"
+                              text: "\U0000e166"   # undo
                               align: CENTER
                               text_color: ${color_text}
                               text_font: font_icons
                     # +1: one more of what was just scanned, without
-                    # rescanning it. Spans x 412-508, a 40 px gap from the cart at 548-644.
+                    # rescanning it. Spans x 252-308, a 24 px gap from the cart at 332-388.
                     - button:
                         id: btn_repeat
                         hidden: true
                         align: RIGHT_MID
-                        x: -292
-                        width: 96
-                        height: 96
-                        radius: 48
+                        x: -172
+                        width: 56
+                        height: 56
+                        radius: 28
                         bg_opa: TRANSP
                         border_width: 0
                         shadow_width: 0
@@ -451,18 +363,18 @@ lvgl:
                               text: "+1"
                               align: CENTER
                               text_color: ${color_text}
-                              text_font: font_bold_48
+                              text_font: font_bold_28
                     # Print this product's label. Inventory results only, so
-                    # it borrows the +1 slot (x 412-508): +1 is offered on a
+                    # it borrows the +1 slot (x 252-308): +1 is offered on a
                     # success, and a lookup is not one.
                     - button:
                         id: btn_print
                         hidden: true
                         align: RIGHT_MID
-                        x: -292
-                        width: 96
-                        height: 96
-                        radius: 48
+                        x: -172
+                        width: 56
+                        height: 56
+                        radius: 28
                         bg_opa: TRANSP
                         border_width: 0
                         shadow_width: 0
@@ -479,20 +391,23 @@ lvgl:
                                 lv_obj_add_flag(id(btn_list), LV_OBJ_FLAG_HIDDEN);
                         widgets:
                           - label:
-                              text: "\U0000e8ad"
+                              text: "\U0000e8ad"   # print
                               align: CENTER
                               text_color: ${color_text}
                               text_font: font_icons
-                    # Cart: 40 px gap to Undo (double its 20 px edge margin),
-                    # same spacing rule as the Indicator.
+                    # Add to shopping list. Shown alongside Undo after a
+                    # success. The gap to Undo is 24 px, double Undo's 12 px
+                    # margin from the screen edge (undo spans x 412-468, this
+                    # one 332-388), so a thumb aimed at one doesn't land on the
+                    # other.
                     - button:
                         id: btn_list
                         hidden: true
                         align: RIGHT_MID
-                        x: -156
-                        width: 96
-                        height: 96
-                        radius: 48
+                        x: -92
+                        width: 56
+                        height: 56
+                        radius: 28
                         bg_opa: TRANSP
                         border_width: 0
                         shadow_width: 0
@@ -501,106 +416,140 @@ lvgl:
                             - mqtt.publish:
                                 topic: ${list_topic}
                                 payload: !lambda 'return id(scan_list_id).state;'
+                            # Hide both at once: a second tap can't add it
+                            # twice, and the Pi replaces this result with
+                            # "Added to list".
                             - lambda: |-
                                 lv_obj_add_flag(id(btn_list), LV_OBJ_FLAG_HIDDEN);
                                 lv_obj_add_flag(id(btn_undo), LV_OBJ_FLAG_HIDDEN);
                                 lv_obj_add_flag(id(btn_repeat), LV_OBJ_FLAG_HIDDEN);
                         widgets:
                           - label:
-                              text: "\U0000e854"
+                              text: "\U0000e854"   # add_shopping_cart
                               align: CENTER
                               text_color: ${color_text}
                               text_font: font_icons
-
-              # --- Scanner reticle ---
-              # One transparent frame centered in the body; the eight bars are
-              # pinned to its corners, so it stays square to the text in either
-              # orientation. Bars are 100 long, 12 thick.
+              # --- Scanner reticle: four corner brackets (Basil motif) ---
+              # One transparent frame centered in the body, with the eight bars
+              # pinned to its corners and "Ready to Scan" sitting inside it.
+              # The frame is 360x210 (x 60-420, y 159-369); bars are 64 long
+              # and 8 thick.
+              #
+              # The frame is what the shared refresh_screen shows and hides -
+              # one widget, one call, the same on both displays. The bars
+              # themselves need no ids: nothing ever addresses one alone.
               - obj:
                   id: reticle
                   hidden: true
                   align: CENTER
-                  y: 60
-                  width: 600
-                  height: 380
+                  y: 24
+                  width: 360
+                  height: 210
                   bg_opa: TRANSP
                   border_width: 0
                   pad_all: 0
                   scrollable: false
                   widgets:
-                    - obj: {align: TOP_LEFT, width: 100, height: 12, radius: 0, bg_color: "${color_bracket}", bg_opa: COVER, border_width: 0}
-                    - obj: {align: TOP_LEFT, width: 12, height: 100, radius: 0, bg_color: "${color_bracket}", bg_opa: COVER, border_width: 0}
-                    - obj: {align: TOP_RIGHT, width: 100, height: 12, radius: 0, bg_color: "${color_bracket}", bg_opa: COVER, border_width: 0}
-                    - obj: {align: TOP_RIGHT, width: 12, height: 100, radius: 0, bg_color: "${color_bracket}", bg_opa: COVER, border_width: 0}
-                    - obj: {align: BOTTOM_LEFT, width: 100, height: 12, radius: 0, bg_color: "${color_bracket}", bg_opa: COVER, border_width: 0}
-                    - obj: {align: BOTTOM_LEFT, width: 12, height: 100, radius: 0, bg_color: "${color_bracket}", bg_opa: COVER, border_width: 0}
-                    - obj: {align: BOTTOM_RIGHT, width: 100, height: 12, radius: 0, bg_color: "${color_bracket}", bg_opa: COVER, border_width: 0}
-                    - obj: {align: BOTTOM_RIGHT, width: 12, height: 100, radius: 0, bg_color: "${color_bracket}", bg_opa: COVER, border_width: 0}
-
-              # --- Text column (flex, re-centered in refresh_screen) ---
-              # Same structure as the Indicator: title / spinner / body / stock
-              # pill stack in a SIZE_CONTENT column so a wrapped body pushes the
-              # column taller instead of drawing over the title. The static
-              # state below is the Starting Up screen.
+                    - obj: {align: TOP_LEFT, width: 64, height: 8, radius: 0, bg_color: "${color_bracket}", bg_opa: COVER, border_width: 0}
+                    - obj: {align: TOP_LEFT, width: 8, height: 64, radius: 0, bg_color: "${color_bracket}", bg_opa: COVER, border_width: 0}
+                    - obj: {align: TOP_RIGHT, width: 64, height: 8, radius: 0, bg_color: "${color_bracket}", bg_opa: COVER, border_width: 0}
+                    - obj: {align: TOP_RIGHT, width: 8, height: 64, radius: 0, bg_color: "${color_bracket}", bg_opa: COVER, border_width: 0}
+                    - obj: {align: BOTTOM_LEFT, width: 64, height: 8, radius: 0, bg_color: "${color_bracket}", bg_opa: COVER, border_width: 0}
+                    - obj: {align: BOTTOM_LEFT, width: 8, height: 64, radius: 0, bg_color: "${color_bracket}", bg_opa: COVER, border_width: 0}
+                    - obj: {align: BOTTOM_RIGHT, width: 64, height: 8, radius: 0, bg_color: "${color_bracket}", bg_opa: COVER, border_width: 0}
+                    - obj: {align: BOTTOM_RIGHT, width: 8, height: 64, radius: 0, bg_color: "${color_bracket}", bg_opa: COVER, border_width: 0}
+              # --- Text (centered inside the bracket frame) ---
+              # Title + body live in a SIZE_CONTENT flex column, NOT at fixed y
+              # offsets. Fixed offsets anchored each label's *center*, so a body
+              # that wrapped to two lines grew upward into the title and drew on
+              # top of it. Flex stacks them instead: the body can be any number
+              # of lines and simply pushes the column taller.
+              #
+              # Only the container is re-aligned in refresh_screen - never these
+              # two labels. lv_obj_align() on a flex child is overridden by the
+              # layout engine, which is what made the previous realign approach
+              # incompatible with flex.
               - obj:
                   id: status_group
                   align: CENTER
-                  y: 60
-                  width: 90%
+                  y: 24
+                  width: 440
                   height: SIZE_CONTENT
                   bg_opa: TRANSP
                   border_width: 0
                   pad_all: 0
-                  scrollable: false
                   layout:
                     type: flex
                     flex_flow: column
                     flex_align_main: center
                     flex_align_cross: center
-                    pad_row: 40
+                    # Gap between every row: title / product name / stock pill.
+                    # The column is SIZE_CONTENT and re-centered on each update,
+                    # so widening this spends the screen's spare vertical room
+                    # symmetrically instead of pushing the block off-center.
+                    pad_row: 24
                   widgets:
+                    # The static (pre-boot) state of every widget below is the
+                    # "Starting Up" screen. on_boot doesn't run until Wi-Fi and
+                    # MQTT have connected, so this layout is what's on the glass
+                    # for those first seconds - it must not claim to be ready.
                     - label:
                         id: lbl_title
                         text: "Starting Up"
-                        width: 100%
+                        width: 440
                         long_mode: WRAP
                         text_align: CENTER
                         text_color: ${color_text}
-                        text_font: font_bold_64
+                        text_font: font_bold_28
+                    # Only shown on the Starting Up screen.
                     - spinner:
                         id: boot_spinner
-                        width: 96
-                        height: 96
+                        width: 56
+                        height: 56
                         spin_time: 1200ms
                         arc_length: 60deg
-                        arc_width: 10
+                        arc_width: 6
                         arc_color: ${color_bg_dark}
                         indicator:
-                          arc_width: 10
+                          arc_width: 6
                           arc_color: ${color_text}
                     - label:
                         id: lbl_body
                         text: ""
                         hidden: true
-                        width: 100%
+                        width: 440
                         long_mode: WRAP
                         text_align: CENTER
                         text_color: ${color_text}
-                        text_font: montserrat_48
+                        text_font: montserrat_28
+                    # Stock badge: the remaining count as a numeral in a solid
+                    # white pill. radius = half the HEIGHT gives fully round
+                    # ends at any width, so SIZE_CONTENT lets it grow from "3"
+                    # to "12" to "Last available" and stay a proper tic-tac
+                    # rather than a circle that clips or a rectangle with
+                    # rounded corners. Fitting text is why the emptied-shelf
+                    # note lives in here instead of in a row of its own.
+                    #
+                    # The side padding is what keeps a single digit from
+                    # rendering narrower than it is tall. The dark numeral on
+                    # white is what makes this legible against every status
+                    # background - the dim-lavender text it replaced washed
+                    # out badly on the success green.
                     - obj:
                         id: stock_badge
+                        # Hidden until a result has a count. Visible-but-empty it
+                        # renders as a bare white dot under the title.
                         hidden: true
                         width: SIZE_CONTENT
-                        height: 72
-                        radius: 36
+                        height: 44
+                        radius: 22
                         bg_color: ${color_text}
                         bg_opa: COVER
                         border_width: 0
                         pad_top: 0
                         pad_bottom: 0
-                        pad_left: 32
-                        pad_right: 32
-                        scrollable: false
+                        pad_left: 20
+                        pad_right: 20
                         widgets:
                           - label:
                               id: lbl_badge
@@ -608,18 +557,28 @@ lvgl:
                               align: CENTER
                               text_align: CENTER
                               text_color: ${color_badge_text}
-                              text_font: montserrat_36
-
-              # Countdown bar, flush under the header (y = header height).
-              # Not in the flex column, or the text would reflow every frame.
+                              # A size down from the product name on purpose:
+                              # at montserrat_28 the pill matched the name's
+                              # weight and competed with it for attention.
+                              text_font: montserrat_20
+              # Countdown bar: drains right-to-left over exactly the span the
+              # Pi says it will leave this screen up. Sits flush under the
+              # header, so y matches header_bar's height - move one and the
+              # other has to follow.
+              #
+              # Anchored TOP_LEFT so shrinking the width pulls the right edge in
+              # from a fixed left edge; a centered anchor would close in from
+              # both sides.
+              #
+              # Deliberately NOT a child of status_group - anything in that flex
+              # column reflows the text every animation frame.
               - obj:
                   id: countdown_bar
-                  hidden: true
                   align: TOP_LEFT
                   x: 0
-                  y: 120
-                  width: 100%
-                  height: 10
+                  y: 72
+                  width: 480
+                  height: 6
                   radius: 0
                   bg_color: ${color_text}
                   bg_opa: COVER
@@ -631,21 +590,21 @@ lvgl:
               # the outcome carry their own colors when chosen.
               # At the bottom of the screen, where the Basil app keeps it, and
               # a thumb reaches it without covering the reticle. It sits in the
-              # footer's slot (y 1172-1248, reticle ends at 890): the footer
-              # only has text to show when the Pi or the broker is away, and
-              # the selector is hidden in both of those states.
-              # The bar spans x 20-560; Inventory sits apart at x 580-780,
+              # footer's slot (y 416-464, brackets end at 369): the footer only
+              # has text to show when the Pi or the broker is away, and the
+              # selector is hidden in both of those states.
+              # The bar spans x 22-322; Inventory sits apart at x 340-468,
               # because it books nothing at all and belongs to a different
               # question than the other three.
               - obj:
                   id: mode_bar
                   hidden: true
                   align: BOTTOM_MID
-                  x: -110
-                  y: -32
-                  width: 540
-                  height: 76
-                  radius: 38
+                  x: -68
+                  y: -16
+                  width: 300
+                  height: 48
+                  radius: 24
                   bg_color: ${color_bg_dark}
                   bg_opa: COVER
                   border_width: 0
@@ -655,9 +614,9 @@ lvgl:
                     - button:
                         id: btn_mode_0
                         align: LEFT_MID
-                        width: 180
-                        height: 76
-                        radius: 38
+                        width: 100
+                        height: 48
+                        radius: 24
                         bg_color: ${color_text}
                         bg_opa: TRANSP
                         border_width: 0
@@ -676,13 +635,13 @@ lvgl:
                               text: "Consume"
                               align: CENTER
                               text_color: ${color_text_dim}
-                              text_font: montserrat_32
+                              text_font: montserrat_16
                     - button:
                         id: btn_mode_1
                         align: CENTER
-                        width: 180
-                        height: 76
-                        radius: 38
+                        width: 100
+                        height: 48
+                        radius: 24
                         bg_color: ${color_text}
                         bg_opa: TRANSP
                         border_width: 0
@@ -701,13 +660,13 @@ lvgl:
                               text: "Opened"
                               align: CENTER
                               text_color: ${color_text_dim}
-                              text_font: montserrat_32
+                              text_font: montserrat_16
                     - button:
                         id: btn_mode_2
                         align: RIGHT_MID
-                        width: 180
-                        height: 76
-                        radius: 38
+                        width: 100
+                        height: 48
+                        radius: 24
                         bg_color: ${color_text}
                         bg_opa: TRANSP
                         border_width: 0
@@ -726,16 +685,16 @@ lvgl:
                               text: "Discard"
                               align: CENTER
                               text_color: ${color_text_dim}
-                              text_font: montserrat_32
+                              text_font: montserrat_16
               - button:
                   id: btn_inventory
                   hidden: true
                   align: BOTTOM_MID
-                  x: 280
-                  y: -32
-                  width: 200
-                  height: 76
-                  radius: 38
+                  x: 164
+                  y: -16
+                  width: 128
+                  height: 48
+                  radius: 24
                   bg_color: ${color_bg_dark}
                   bg_opa: COVER
                   border_width: 0
@@ -754,163 +713,158 @@ lvgl:
                         text: "Inventory"
                         align: CENTER
                         text_color: ${color_text_dim}
-                        text_font: montserrat_32
+                        text_font: montserrat_16
               - label:
                   id: lbl_footer
                   text: "connecting..."
                   align: BOTTOM_MID
-                  y: -32
-                  width: 90%
+                  y: -16
+                  width: 440
                   long_mode: WRAP
                   text_align: CENTER
                   text_color: ${color_text_dim}
-                  text_font: montserrat_32
+                  text_font: montserrat_20
 
-    # --- Settings page --------------------------------------------------------
+    # --- Settings page ------------------------------------------------------
+    # Two settings:
+    #  - Result screen time: how long a result screen stays up. The Undo button
+    #    is offered for the same span, so this is also the undo window. The value
+    #    is published on RELEASE (not while dragging) so the broker isn't flooded.
+    #  - Screen timeout: how long the backlight stays on with nothing happening.
+    #    Local to the Indicator; nothing is published.
     - id: settings_page
       bg_color: ${color_bg}
       bg_opa: COVER
       widgets:
+        # Same Basil + leaf header banner as the main page (no buttons here;
+        # "Done" below is the way back).
         - obj:
-            align: TOP_MID
-            width: 100%
-            height: 120
+            x: 0
+            y: 0
+            width: 480
+            height: 72
             radius: 0
             bg_color: ${color_bg_dark}
             bg_opa: COVER
             border_width: 0
             pad_all: 0
-            scrollable: false
             widgets:
               - label:
                   text: "Basil"
-                  x: 36
+                  x: 24
                   align: LEFT_MID
                   text_color: ${color_text}
-                  text_font: montserrat_48
+                  text_font: montserrat_28
               - image:
                   src: basil_leaf
-                  x: 186
+                  x: 128
                   align: LEFT_MID
               # The page name rides in the banner, opposite the wordmark,
               # so the body below is nothing but content.
               - label:
                   text: "Settings"
-                  x: -36
+                  x: -24
                   align: RIGHT_MID
                   text_color: ${color_text_dim}
-                  text_font: montserrat_36
-        # Settings content in a flex column so it centers in either orientation.
-        # The column is sized to its content, and children are clipped to it, so
-        # it needs room for the knob overhang: each knob's pad_all draws 16 px
-        # past its track, and the last slider sits flush with the bottom edge,
-        # which flattened the bottom of that knob. The matching top pad keeps
-        # the content centered where it was.
-        - obj:
-            align: CENTER
-            width: 80%
-            height: SIZE_CONTENT
-            bg_opa: TRANSP
-            border_width: 0
-            pad_left: 0
-            pad_right: 0
-            pad_top: 16
-            pad_bottom: 16
-            scrollable: false
-            layout:
-              type: flex
-              flex_flow: column
-              flex_align_main: center
-              flex_align_cross: center
-              pad_row: 28
-            widgets:
-              - label:
-                  text: "Result display timeout"
-                  text_color: ${color_text_dim}
-                  text_font: montserrat_36
-              - label:
-                  id: lbl_setting_value
-                  text: "5 s"
-                  text_color: ${color_text}
-                  text_font: font_bold_48
-              # 2-10 s, same range as the Indicator, the Basil app and the Pi.
-              - slider:
-                  id: settings_slider
-                  width: 100%
-                  height: 40
-                  min_value: 2
-                  max_value: 10
-                  value: 5
-                  indicator:
-                    bg_color: ${color_success}
-                  knob:
-                    bg_color: ${color_text}
-                    pad_all: 16
-                  on_value:
-                    then:
-                      - lvgl.label.update:
-                          id: lbl_setting_value
-                          text:
-                            format: "%.0f s"
-                            args: ['x']
-                      - script.execute: settings_autoclose
-                  on_release:
-                    then:
-                      - lambda: 'id(result_sec_setting) = (int) x;'
-                      - mqtt.publish:
-                          topic: ${result_sec_topic}
-                          payload: !lambda 'return std::to_string(id(result_sec_setting));'
-                          retain: true
-              # Spacer between the two settings.
-              - obj:
-                  width: 10
-                  height: 24
-                  bg_opa: TRANSP
-                  border_width: 0
-              - label:
-                  text: "Screen backlight timeout"
-                  text_color: ${color_text_dim}
-                  text_font: montserrat_36
-              - label:
-                  id: lbl_timeout_value
-                  text: "1 min"
-                  text_color: ${color_text}
-                  text_font: font_bold_48
-              - slider:
-                  id: timeout_slider
-                  width: 100%
-                  height: 40
-                  min_value: 0
-                  max_value: 6
-                  value: 2
-                  indicator:
-                    bg_color: ${color_success}
-                  knob:
-                    bg_color: ${color_text}
-                    pad_all: 16
-                  on_value:
-                    then:
-                      - lvgl.label.update:
-                          id: lbl_timeout_value
-                          text: !lambda |-
-                            static const char* const names[] = {"15 s", "30 s", "1 min", "2 min", "5 min", "10 min", "Never"};
-                            int i = (int) x;
-                            if (i < 0) i = 0;
-                            if (i > 6) i = 6;
-                            return std::string(names[i]);
-                      - script.execute: settings_autoclose
-                  on_release:
-                    then:
-                      - lambda: 'id(screen_timeout_idx) = (int) x;'
-                      - script.execute: screen_sleep
+                  text_font: montserrat_28
+        - label:
+            text: "Result display timeout"
+            align: TOP_MID
+            y: 116
+            text_color: ${color_text_dim}
+            text_font: montserrat_20
+        - label:
+            id: lbl_setting_value
+            text: "5 s"
+            align: TOP_MID
+            y: 144
+            text_color: ${color_text}
+            text_font: montserrat_28
+        # 2-10 s in 1 s steps, matching the Basil app's Auto-Reset Delay slider.
+        # pi/basil_capture/display.py clamps to the same range.
+        - slider:
+            id: settings_slider
+            align: TOP_MID
+            y: 188
+            width: 360
+            height: 24
+            min_value: 2
+            max_value: 10
+            value: 5
+            indicator:
+              bg_color: ${color_success}
+            knob:
+              bg_color: ${color_text}
+              pad_all: 10
+            on_value:
+              then:
+                - lvgl.label.update:
+                    id: lbl_setting_value
+                    text:
+                      format: "%.0f s"
+                      args: ['x']
+                - script.execute: settings_autoclose
+            on_release:
+              then:
+                - lambda: 'id(result_sec_setting) = (int) x;'
+                - mqtt.publish:
+                    topic: ${result_sec_topic}
+                    payload: !lambda 'return std::to_string(id(result_sec_setting));'
+                    retain: true
+        - label:
+            text: "Screen backlight timeout"
+            align: TOP_MID
+            y: 236
+            text_color: ${color_text_dim}
+            text_font: montserrat_20
+        - label:
+            id: lbl_timeout_value
+            text: "1 min"
+            align: TOP_MID
+            y: 264
+            text_color: ${color_text}
+            text_font: montserrat_28
+        # Seven presets (15 s, 30 s, 1 min, 2 min, 5 min, 10 min, Never); the
+        # slider value is the index. Same table as screen_sleep and on_boot.
+        - slider:
+            id: timeout_slider
+            align: TOP_MID
+            y: 308
+            width: 360
+            height: 24
+            min_value: 0
+            max_value: 6
+            value: 2
+            indicator:
+              bg_color: ${color_success}
+            knob:
+              bg_color: ${color_text}
+              pad_all: 10
+            on_value:
+              then:
+                - lvgl.label.update:
+                    id: lbl_timeout_value
+                    text: !lambda |-
+                      static const char* const names[] = {"15 s", "30 s", "1 min", "2 min", "5 min", "10 min", "Never"};
+                      int i = (int) x;
+                      if (i < 0) i = 0;
+                      if (i > 6) i = 6;
+                      return std::string(names[i]);
+                - script.execute: settings_autoclose
+            on_release:
+              then:
+                - lambda: 'id(screen_timeout_idx) = (int) x;'
+                # Restart the countdown so the new timeout applies right away.
+                - script.execute: screen_sleep
         # Done alone now that Recent has its own icon in the header.
         - button:
+            id: btn_settings_done
             align: BOTTOM_MID
             x: 0
-            y: -48
-            width: 320
-            height: 96
-            radius: 48
+            y: -28
+            width: 190
+            height: 56
+            radius: 28
             bg_color: ${color_text}
             bg_opa: COVER
             border_width: 0
@@ -923,7 +877,7 @@ lvgl:
                   text: "Done"
                   align: CENTER
                   text_color: ${color_badge_text}
-                  text_font: font_bold_48
+                  text_font: montserrat_28
 
     # --- Recent page ----------------------------------------------------------
     # The last 5 transactions the Pi booked, newest first, each undoable long
@@ -937,7 +891,7 @@ lvgl:
         - obj:
             align: TOP_MID
             width: 100%
-            height: 120
+            height: 72
             radius: 0
             bg_color: ${color_bg_dark}
             bg_opa: COVER
@@ -947,25 +901,26 @@ lvgl:
             widgets:
               - label:
                   text: "Basil"
-                  x: 36
+                  x: 24
                   align: LEFT_MID
                   text_color: ${color_text}
-                  text_font: montserrat_48
+                  text_font: montserrat_28
               - image:
                   src: basil_leaf
-                  x: 186
+                  x: 128
                   align: LEFT_MID
               # The page name rides in the banner, opposite the wordmark,
               # so the body below is nothing but content.
               - label:
                   text: "Recent"
-                  x: -36
+                  x: -24
                   align: RIGHT_MID
                   text_color: ${color_text_dim}
-                  text_font: montserrat_36
+                  text_font: montserrat_28
         - obj:
-            align: CENTER
-            width: 86%
+            align: TOP_MID
+            y: 96
+            width: 92%
             height: SIZE_CONTENT
             bg_opa: TRANSP
             border_width: 0
@@ -982,13 +937,13 @@ lvgl:
               # and sat against the left edge. The rows are width:100%,
               # which is why the page only looked wrong when it was empty.
               flex_align_track: center
-              pad_row: 10
+              pad_row: 6
             widgets:
               - obj:
                   id: row_hist_0
                   hidden: true
                   width: 100%
-                  height: 72
+                  height: 44
                   bg_opa: TRANSP
                   border_width: 0
                   pad_all: 0
@@ -998,20 +953,20 @@ lvgl:
                         id: lbl_hist_0
                         text: ""
                         align: LEFT_MID
-                        width: 66%
-                        # One line of montserrat_36 tall. DOT truncates when the text
+                        width: 71%
+                        # One line of montserrat_20 tall. DOT truncates when the text
                         # runs out of HEIGHT, so a label free to grow downwards
                         # wrapped onto a second line instead of ever dotting.
-                        height: 50
+                        height: 30
                         long_mode: DOT
                         text_color: ${color_text}
-                        text_font: montserrat_36
+                        text_font: montserrat_20
                     - button:
                         id: btn_hist_0
                         align: RIGHT_MID
-                        width: 180
-                        height: 64
-                        radius: 32
+                        width: 96
+                        height: 40
+                        radius: 20
                         bg_color: ${color_text}
                         bg_opa: COVER
                         border_width: 0
@@ -1030,12 +985,12 @@ lvgl:
                               text: "Undo"
                               align: CENTER
                               text_color: ${color_bg}
-                              text_font: montserrat_36
+                              text_font: montserrat_20
               - obj:
                   id: row_hist_1
                   hidden: true
                   width: 100%
-                  height: 72
+                  height: 44
                   bg_opa: TRANSP
                   border_width: 0
                   pad_all: 0
@@ -1045,20 +1000,20 @@ lvgl:
                         id: lbl_hist_1
                         text: ""
                         align: LEFT_MID
-                        width: 66%
-                        # One line of montserrat_36 tall. DOT truncates when the text
+                        width: 71%
+                        # One line of montserrat_20 tall. DOT truncates when the text
                         # runs out of HEIGHT, so a label free to grow downwards
                         # wrapped onto a second line instead of ever dotting.
-                        height: 50
+                        height: 30
                         long_mode: DOT
                         text_color: ${color_text}
-                        text_font: montserrat_36
+                        text_font: montserrat_20
                     - button:
                         id: btn_hist_1
                         align: RIGHT_MID
-                        width: 180
-                        height: 64
-                        radius: 32
+                        width: 96
+                        height: 40
+                        radius: 20
                         bg_color: ${color_text}
                         bg_opa: COVER
                         border_width: 0
@@ -1077,12 +1032,12 @@ lvgl:
                               text: "Undo"
                               align: CENTER
                               text_color: ${color_bg}
-                              text_font: montserrat_36
+                              text_font: montserrat_20
               - obj:
                   id: row_hist_2
                   hidden: true
                   width: 100%
-                  height: 72
+                  height: 44
                   bg_opa: TRANSP
                   border_width: 0
                   pad_all: 0
@@ -1092,20 +1047,20 @@ lvgl:
                         id: lbl_hist_2
                         text: ""
                         align: LEFT_MID
-                        width: 66%
-                        # One line of montserrat_36 tall. DOT truncates when the text
+                        width: 71%
+                        # One line of montserrat_20 tall. DOT truncates when the text
                         # runs out of HEIGHT, so a label free to grow downwards
                         # wrapped onto a second line instead of ever dotting.
-                        height: 50
+                        height: 30
                         long_mode: DOT
                         text_color: ${color_text}
-                        text_font: montserrat_36
+                        text_font: montserrat_20
                     - button:
                         id: btn_hist_2
                         align: RIGHT_MID
-                        width: 180
-                        height: 64
-                        radius: 32
+                        width: 96
+                        height: 40
+                        radius: 20
                         bg_color: ${color_text}
                         bg_opa: COVER
                         border_width: 0
@@ -1124,12 +1079,12 @@ lvgl:
                               text: "Undo"
                               align: CENTER
                               text_color: ${color_bg}
-                              text_font: montserrat_36
+                              text_font: montserrat_20
               - obj:
                   id: row_hist_3
                   hidden: true
                   width: 100%
-                  height: 72
+                  height: 44
                   bg_opa: TRANSP
                   border_width: 0
                   pad_all: 0
@@ -1139,20 +1094,20 @@ lvgl:
                         id: lbl_hist_3
                         text: ""
                         align: LEFT_MID
-                        width: 66%
-                        # One line of montserrat_36 tall. DOT truncates when the text
+                        width: 71%
+                        # One line of montserrat_20 tall. DOT truncates when the text
                         # runs out of HEIGHT, so a label free to grow downwards
                         # wrapped onto a second line instead of ever dotting.
-                        height: 50
+                        height: 30
                         long_mode: DOT
                         text_color: ${color_text}
-                        text_font: montserrat_36
+                        text_font: montserrat_20
                     - button:
                         id: btn_hist_3
                         align: RIGHT_MID
-                        width: 180
-                        height: 64
-                        radius: 32
+                        width: 96
+                        height: 40
+                        radius: 20
                         bg_color: ${color_text}
                         bg_opa: COVER
                         border_width: 0
@@ -1171,12 +1126,12 @@ lvgl:
                               text: "Undo"
                               align: CENTER
                               text_color: ${color_bg}
-                              text_font: montserrat_36
+                              text_font: montserrat_20
               - obj:
                   id: row_hist_4
                   hidden: true
                   width: 100%
-                  height: 72
+                  height: 44
                   bg_opa: TRANSP
                   border_width: 0
                   pad_all: 0
@@ -1186,20 +1141,20 @@ lvgl:
                         id: lbl_hist_4
                         text: ""
                         align: LEFT_MID
-                        width: 66%
-                        # One line of montserrat_36 tall. DOT truncates when the text
+                        width: 71%
+                        # One line of montserrat_20 tall. DOT truncates when the text
                         # runs out of HEIGHT, so a label free to grow downwards
                         # wrapped onto a second line instead of ever dotting.
-                        height: 50
+                        height: 30
                         long_mode: DOT
                         text_color: ${color_text}
-                        text_font: montserrat_36
+                        text_font: montserrat_20
                     - button:
                         id: btn_hist_4
                         align: RIGHT_MID
-                        width: 180
-                        height: 64
-                        radius: 32
+                        width: 96
+                        height: 40
+                        radius: 20
                         bg_color: ${color_text}
                         bg_opa: COVER
                         border_width: 0
@@ -1218,19 +1173,19 @@ lvgl:
                               text: "Undo"
                               align: CENTER
                               text_color: ${color_bg}
-                              text_font: montserrat_36
+                              text_font: montserrat_20
               - label:
                   id: lbl_hist_empty
                   text: "Nothing to undo yet"
                   text_color: ${color_text_dim}
-                  text_font: montserrat_36
+                  text_font: montserrat_20
         # The only button on this page, so it sits in the middle.
         - button:
             align: BOTTOM_MID
-            y: -48
-            width: 320
-            height: 96
-            radius: 48
+            y: -28
+            width: 190
+            height: 56
+            radius: 28
             bg_color: ${color_text}
             bg_opa: COVER
             border_width: 0
@@ -1243,4 +1198,4 @@ lvgl:
                   text: "Done"
                   align: CENTER
                   text_color: ${color_badge_text}
-                  text_font: font_bold_48
+                  text_font: montserrat_28
