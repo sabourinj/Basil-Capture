@@ -220,8 +220,13 @@ journalctl -u basil-capture -f     # watch logs
 
 Switching branches on the Pi to try a build means SSH, which is tedious from a
 phone. `pi/web_admin.py` is a small page that shows the current branch and
-commit and offers fetch, branch switch, pull, restart, plus the tail of the
+commit and offers branch switch, update, restart, plus the tail of the
 service log. Python standard library only — no new dependencies.
+
+It asks GitHub what is new every time the page loads — throttled to once
+every 30 seconds, so the reloads that follow an action are free — and says
+when it last managed it. Reloading is how you check again; being unable to
+reach GitHub costs you a line on the page, not the page.
 
 Every action answers with a redirect, so the browser never sits on a POST and
 a refresh can't repeat a branch switch or a restart.
@@ -236,8 +241,9 @@ sudo cp basil-capture-web.service /etc/systemd/system/
 sudo systemctl daemon-reload && sudo systemctl enable --now basil-capture-web
 ```
 
-It listens on port 8088. For the **Restart service** button to work, the user
-running it needs one narrowly scoped sudo rule — check the path first with
+It listens on port 8088. For the **Restart service** button (which restarts
+the scanner) to work, the user running it needs one narrowly scoped sudo
+rule — check the path first with
 `which systemctl`, then `sudo visudo -f /etc/sudoers.d/basil-capture`:
 
 ```
@@ -249,7 +255,7 @@ needs a password. It is a separate unit from `basil-capture.service` on
 purpose: a crash here can't stop scans, and restarting the scanner from the
 page doesn't restart the thing serving the page.
 
-**Restart this page** is how the web admin updates itself, since a pull only
+**Restart web server** is how the web admin updates itself, since a pull only
 changes the file on disk and the running process keeps the old code. It needs
 no sudo rule: the unit is `Restart=on-failure`, so the page answers the
 request, waits two seconds and exits non-zero, and systemd starts it again

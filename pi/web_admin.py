@@ -31,6 +31,7 @@ import os
 import subprocess
 import sys
 import threading
+import time
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, unquote
@@ -150,6 +151,8 @@ def state():
         info["dirty"] = dirty()
         info["branches"] = branches()
         info["local_only"] = local_only()
+        info["checked"] = checked_ago()
+        info["check_error"] = _fetch["error"]
         try:
             counts = git("rev-list", "--left-right", "--count",
                          "@{upstream}...HEAD").split()
@@ -161,6 +164,8 @@ def state():
         info["error"] = str(e)
         info.setdefault("branches", [])
         info.setdefault("local_only", set())
+        info.setdefault("checked", checked_ago())
+        info.setdefault("check_error", _fetch["error"])
     return info
 
 
@@ -174,8 +179,43 @@ def service_log(service, lines=40):
 
 # ---------------------------------------------------------------------- actions
 
-def do_fetch(cfg):
-    return "Fetched: " + (git("fetch", "--prune", "origin") or "already current")
+# Asking GitHub what is new was a button, which meant the page you were
+# looking at was as current as you had remembered to make it. It happens on
+# load now, throttled: a reload is the way to force one, and the actions that
+# redirect back here (and a browser's double load) don't each pay for it.
+AUTO_FETCH_SEC = 30
+FETCH_TIMEOUT = 10
+# "at" throttles; "ok_at" is what the page reports, so a failed attempt
+# can't pass itself off as a check that worked.
+_fetch = {"at": 0.0, "ok_at": None, "error": None, "ever": False}
+
+
+def auto_fetch():
+    """Fetch if the last one has gone stale. Never raises: being unable to
+    reach GitHub is worth a line on the page, not an error instead of one."""
+    now = time.monotonic()
+    if _fetch["ever"] and now - _fetch["at"] < AUTO_FETCH_SEC:
+        return
+    try:
+        run(["git", "fetch", "--prune", "origin"], timeout=FETCH_TIMEOUT)
+        _fetch["error"] = None
+        _fetch["ok_at"] = now
+    except CommandError as e:
+        _fetch["error"] = str(e)
+    _fetch["at"] = now
+    _fetch["ever"] = True
+
+
+def checked_ago():
+    """How long since the last fetch, in words, or None if there wasn't one."""
+    if _fetch["ok_at"] is None:
+        return None
+    secs = int(time.monotonic() - _fetch["ok_at"])
+    if secs < 10:
+        return "just now"
+    if secs < 90:
+        return f"{secs} seconds ago"
+    return f"{secs // 60} minutes ago"
 
 
 def do_checkout(cfg, branch):
@@ -189,7 +229,7 @@ def do_checkout(cfg, branch):
         git("checkout", branch)
     else:
         git("checkout", "-b", branch, "--track", f"origin/{branch}")
-    return f"Now on {branch}. Restart the scanner to run it."
+    return f"Now on {branch}. Restart the service to run it."
 
 
 def do_pull(cfg):
@@ -200,7 +240,7 @@ def do_pull(cfg):
     out = git("pull", "--ff-only")
     if "up to date" in out.lower():
         return out
-    return f"{out}\nRestart the scanner to run it."
+    return f"{out}\nRestart the service to run it."
 
 
 def do_restart_web(cfg):
@@ -225,7 +265,7 @@ def do_restart_web(cfg):
         os._exit(1)
 
     threading.Timer(2.0, bye).start()
-    return "Restarting the web admin"
+    return "Restarting the web server"
 
 
 def do_restart(cfg):
@@ -238,7 +278,6 @@ def do_restart(cfg):
 
 ACTIONS = {
     "restart_web": lambda cfg, form: do_restart_web(cfg),
-    "fetch": lambda cfg, form: do_fetch(cfg),
     "pull": lambda cfg, form: do_pull(cfg),
     "restart": lambda cfg, form: do_restart(cfg),
     "checkout": lambda cfg, form: do_checkout(cfg, form.get("branch", [""])[0]),
@@ -323,9 +362,18 @@ def login_page(message=""):
 def restarting_page():
     """Shown while the service is away. Ten seconds covers the unit's
     RestartSec plus a slow start; a page that arrives early just reloads."""
-    return page("<div class='card msg'>Restarting the web admin. This page "
+    return page("<div class='card msg'>Restarting the web server. This page "
                 "comes back on its own in a few seconds.</div>",
                 refresh="10; url=/")
+
+
+def checked_line(st):
+    """When GitHub was last asked, and whether it answered."""
+    if st.get("check_error"):
+        return ("<span class=warn>couldn't reach GitHub</span>"
+                + (f" · last checked {html.escape(st['checked'])}"
+                   if st.get("checked") else ""))
+    return html.escape(st.get("checked") or "not yet")
 
 
 def main_page(cfg, token, message=None, error=None):
@@ -351,6 +399,7 @@ def main_page(cfg, token, message=None, error=None):
                f"<dt>Commit</dt><dd>{html.escape(st['commit'])}</dd>"
                f"<dt>Updated</dt><dd>{html.escape(st['when'])}</dd>"
                f"<dt>Path</dt><dd>{html.escape(st['repo'])}</dd>"
+               f"<dt>Checked</dt><dd>{checked_line(st)}</dd>"
                "</dl></div>")
 
     hidden = f"<input type=hidden name=token value='{html.escape(token)}'>"
@@ -365,20 +414,19 @@ def main_page(cfg, token, message=None, error=None):
                "<button>Switch branch</button></form>")
 
     out.append("<div class='card row'>")
-    for action, label, cls in (("fetch", "Check for updates", "secondary"),
-                               ("pull", "Update this branch", ""),
-                               ("restart", "Restart scanner", "secondary"),
-                               ("restart_web", "Restart this page", "secondary")):
+    for action, label, cls in (("pull", "Update this branch", ""),
+                               ("restart", "Restart service", "secondary"),
+                               ("restart_web", "Restart web server", "secondary")):
         out.append(f"<form method=post action='/act'>{hidden}"
                    f"<input type=hidden name=action value={action}>"
                    f"<button class='{cls}'>{label}</button></form>")
     out.append("</div>")
-    out.append("<p class=hint>Check for updates asks GitHub what is new and "
-               "changes nothing here. Update this branch brings those commits "
-               "down. Switching or updating does not take effect until you "
-               "restart the scanner - and an update to this page itself "
-               "until you restart the page, which takes a few seconds and "
-               "comes back on its own.</p>")
+    out.append("<p class=hint>This page asks GitHub what is new each time it "
+               "loads, so reload it to check again. Update this branch brings "
+               "those commits down. Switching or updating does not take "
+               "effect until you restart the service - and an update to this "
+               "page itself until you restart the web server, which takes a "
+               "few seconds and comes back on its own.</p>")
 
     out.append("<div class=card><strong>Service log</strong><pre>"
                f"{html.escape(service_log(cfg['service']))}</pre></div>")
@@ -517,6 +565,10 @@ class Handler(BaseHTTPRequestHandler):
             # now, so the page that comes back isn't still announcing it.
             self._send(restarting_page(), clear_flash=True)
             return
+        # Under the same lock as the actions: one git operation at a time,
+        # so a load during a pull waits for it rather than racing it.
+        with self._lock:
+            auto_fetch()
         message, error = self._read_flash()
         self._send(main_page(self.cfg, self._cookie_token(),
                              message=message, error=error),
