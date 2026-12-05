@@ -640,44 +640,6 @@ lvgl:
                               align: CENTER
                               text_color: ${color_text}
                               text_font: font_icons
-                    # Add to shopping list. Shown alongside Undo after a
-                    # success. The gap to Undo is 24 px, double Undo's 12 px
-                    # margin from the screen edge (undo spans x 412-468, this
-                    # one 332-388), so a thumb aimed at one doesn't land on the
-                    # other.
-                    # Scan mode, idle only: tap to cycle consume -> opened ->
-                    # discard. Text rather than an icon, so no glyph has to be
-                    # added to font_icons and the mode is readable at a glance.
-                    # Spans x 250-400, clear of the gear at 412-468.
-                    - button:
-                        id: btn_mode
-                        hidden: true
-                        align: RIGHT_MID
-                        x: -80
-                        width: 150
-                        height: 48
-                        radius: 24
-                        bg_color: ${color_bg_dark}
-                        bg_opa: COVER
-                        border_width: 0
-                        shadow_width: 0
-                        on_click:
-                          then:
-                            - lambda: 'id(scan_mode_idx) = (id(scan_mode_idx) + 1) % 3;'
-                            - script.execute: sync_mode_widget
-                            - mqtt.publish:
-                                topic: ${scan_mode_topic}
-                                payload: !lambda |-
-                                  static const char* const names[] = {"consume", "opened", "discard"};
-                                  return std::string(names[id(scan_mode_idx)]);
-                                retain: true
-                        widgets:
-                          - label:
-                              id: lbl_mode
-                              text: "Consume"
-                              align: CENTER
-                              text_color: ${color_text}
-                              text_font: montserrat_20
                     # +1: one more of what was just scanned, without
                     # rescanning it. Spans x 252-308, a 24 px gap from the cart at 332-388.
                     - button:
@@ -702,6 +664,11 @@ lvgl:
                               align: CENTER
                               text_color: ${color_text}
                               text_font: font_bold_28
+                    # Add to shopping list. Shown alongside Undo after a
+                    # success. The gap to Undo is 24 px, double Undo's 12 px
+                    # margin from the screen edge (undo spans x 412-468, this
+                    # one 332-388), so a thumb aimed at one doesn't land on the
+                    # other.
                     - button:
                         id: btn_list
                         hidden: true
@@ -961,6 +928,43 @@ lvgl:
                   bg_opa: COVER
                   border_width: 0
                   pad_all: 0
+              # Scan mode, idle only: tap to cycle consume -> opened ->
+              # discard. Text rather than an icon, so no glyph has to be added
+              # to font_icons and the mode is readable at a glance.
+              # At the bottom of the screen, where the Basil app keeps it, and
+              # a thumb reaches it without covering the reticle. It sits in the
+              # footer's slot (y 416-464, brackets end at 369): the footer only
+              # has text to show when the Pi or the broker is away, and the
+              # pill is hidden in both of those states.
+              - button:
+                  id: btn_mode
+                  hidden: true
+                  align: BOTTOM_MID
+                  y: -16
+                  width: 150
+                  height: 48
+                  radius: 24
+                  bg_color: ${color_bg_dark}
+                  bg_opa: COVER
+                  border_width: 0
+                  shadow_width: 0
+                  on_click:
+                    then:
+                      - lambda: 'id(scan_mode_idx) = (id(scan_mode_idx) + 1) % 3;'
+                      - script.execute: sync_mode_widget
+                      - mqtt.publish:
+                          topic: ${scan_mode_topic}
+                          payload: !lambda |-
+                            static const char* const names[] = {"consume", "opened", "discard"};
+                            return std::string(names[id(scan_mode_idx)]);
+                          retain: true
+                  widgets:
+                    - label:
+                        id: lbl_mode
+                        text: "Consume"
+                        align: CENTER
+                        text_color: ${color_text}
+                        text_font: montserrat_20
               - label:
                   id: lbl_footer
                   text: "connecting..."
@@ -1233,6 +1237,12 @@ lvgl:
                                 topic: ${undo_topic}
                                 payload: !lambda 'return id(hist_id_0);'
                             - lvgl.page.show: main_page
+                        widgets:
+                          - label:
+                              text: "Undo"
+                              align: CENTER
+                              text_color: ${color_bg}
+                              text_font: montserrat_20
               - obj:
                   id: row_hist_1
                   hidden: true
@@ -1270,6 +1280,12 @@ lvgl:
                                 topic: ${undo_topic}
                                 payload: !lambda 'return id(hist_id_1);'
                             - lvgl.page.show: main_page
+                        widgets:
+                          - label:
+                              text: "Undo"
+                              align: CENTER
+                              text_color: ${color_bg}
+                              text_font: montserrat_20
               - obj:
                   id: row_hist_2
                   hidden: true
@@ -1307,6 +1323,12 @@ lvgl:
                                 topic: ${undo_topic}
                                 payload: !lambda 'return id(hist_id_2);'
                             - lvgl.page.show: main_page
+                        widgets:
+                          - label:
+                              text: "Undo"
+                              align: CENTER
+                              text_color: ${color_bg}
+                              text_font: montserrat_20
               - obj:
                   id: row_hist_3
                   hidden: true
@@ -1344,6 +1366,12 @@ lvgl:
                                 topic: ${undo_topic}
                                 payload: !lambda 'return id(hist_id_3);'
                             - lvgl.page.show: main_page
+                        widgets:
+                          - label:
+                              text: "Undo"
+                              align: CENTER
+                              text_color: ${color_bg}
+                              text_font: montserrat_20
               - obj:
                   id: row_hist_4
                   hidden: true
@@ -1381,6 +1409,12 @@ lvgl:
                                 topic: ${undo_topic}
                                 payload: !lambda 'return id(hist_id_4);'
                             - lvgl.page.show: main_page
+                        widgets:
+                          - label:
+                              text: "Undo"
+                              align: CENTER
+                              text_color: ${color_bg}
+                              text_font: montserrat_20
               - label:
                   id: lbl_hist_empty
                   text: "Nothing to undo yet"
@@ -1434,7 +1468,8 @@ script:
                                        bool repeat) {
             if (settings) lv_obj_clear_flag(id(btn_settings), LV_OBJ_FLAG_HIDDEN);
             else          lv_obj_add_flag(id(btn_settings), LV_OBJ_FLAG_HIDDEN);
-            // The mode pill is offered exactly when Settings is: on idle.
+            // The mode pill (at the bottom of the screen, not up here)
+            // is offered exactly when Settings is: on idle.
             if (settings) lv_obj_clear_flag(id(btn_mode), LV_OBJ_FLAG_HIDDEN);
             else          lv_obj_add_flag(id(btn_mode), LV_OBJ_FLAG_HIDDEN);
             if (undo)     lv_obj_clear_flag(id(btn_undo), LV_OBJ_FLAG_HIDDEN);
@@ -1558,6 +1593,9 @@ script:
             set_brackets(true);
             set_header_buttons(true, false, false, false);
             lv_label_set_text(id(lbl_title), "Ready to Scan");
+            // Deliberately ignores the body the Pi sends with idle (it words
+            // it per scan mode): this screen stays put, as it does in the
+            // Basil app, and the mode pill is what shows the mode.
             // Hidden, not just emptied: an empty label is still a full line tall
             // in the flex column, which would push the title off-center.
             lv_label_set_text(id(lbl_body), "");
