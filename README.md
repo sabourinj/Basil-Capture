@@ -51,11 +51,13 @@ pi/                     Raspberry Pi capture service (Python)
   basil-capture.service systemd unit
   web_admin.py          optional web GUI: branch switch, update, MQTT view
   basil-capture-web.service  its systemd unit
+common/
+  basil-display.yaml    shared ESPHome package: the logic both displays run
 indicator/
-  indicator-d1.yaml     ESPHome firmware for the SenseCAP Indicator D1
+  indicator-d1.yaml     SenseCAP Indicator D1: its hardware and its LVGL layout
   secrets.example.yaml  wifi + mqtt secrets template
 reterminal/
-  reterminal-d1001.yaml ESPHome firmware for the 8" reTerminal D1001
+  reterminal-d1001.yaml reTerminal D1001: its hardware and its LVGL layout
   secrets.example.yaml  same secrets as the Indicator
 tools/
   test_publish.py       fake status publisher to test the screen alone
@@ -295,9 +297,53 @@ shell command from anything you type, and blocks an update when tracked files
 have uncommitted changes. It is still one shared password on your LAN — don't
 forward the port.
 
-### 3. SenseCAP Indicator D1 (ESPHome)
+### 3. The displays: one shared package, two device files
 
-1. In the ESPHome dashboard (or CLI), add `indicator/indicator-d1.yaml`.
+Both displays run the same firmware logic out of `common/basil-display.yaml`,
+an ESPHome package that each device file pulls in:
+
+```yaml
+packages:
+  basil_display: !include ../common/basil-display.yaml
+```
+
+That package holds everything a display *does* — the MQTT topics and their
+handlers, the state, `refresh_screen` and the rest of the screen logic. Each
+device file holds what is genuinely its own: the chip and the hardware wired to
+it, the `mqtt:` broker credentials (`!secret` is resolved against the folder of
+the file being built, so those stay next to that folder's `secrets.yaml`), the
+whole `lvgl:` widget tree at that panel's sizes and fonts, and a handful of
+substitutions the package asks for — `self_availability_topic`,
+`owns_result_sec`, `status_group_dy` and `footer_dy`.
+
+The widget trees stay per-device deliberately: 480x480 against 800x1280, with
+different fonts throughout, so sharing them would produce a worse file than the
+two there are. What they share instead is the *ids*. The package shows, hides
+and writes to widgets by name — `lbl_title`, `btn_undo`, `mode_bar`, `reticle`,
+`row_hist_0`..`4` and the rest — so those names have to match in both `lvgl:`
+blocks. Rename one in a device file and that device's build fails, which is the
+point: the mistake can't reach the other display.
+
+Because the two files are built from their folders in this repo, build them
+from a checkout (`esphome run indicator/indicator-d1.yaml`) rather than by
+pasting a single file into the ESPHome dashboard — the `!include` above is
+relative to the device file. If you do work from a dashboard with no checkout,
+swap the include for ESPHome's remote-package form, which fetches the same file
+from GitHub (the repo has to stay public, as it already does for the
+reTerminal's logo):
+
+```yaml
+packages:
+  basil_display:
+    url: https://github.com/sabourinj/Basil-Capture
+    files: [common/basil-display.yaml]
+    ref: main
+```
+
+### 3a. SenseCAP Indicator D1 (ESPHome)
+
+1. Build `indicator/indicator-d1.yaml` from a checkout of this repo, so the
+   `common/` package next to it is found.
 2. Merge `indicator/secrets.example.yaml` into your ESPHome `secrets.yaml`
    with real Wi-Fi + MQTT values (same broker/creds as the Pi).
 3. **First flash over USB-C** (the port on the *bottom* of the unit). After
@@ -313,10 +359,10 @@ change: it answers both displays' birth messages by default
 
 1. Use ESPHome 2026.10 or newer (ESP32-P4, the `mipi_dsi` D1001 preset and the
    `gsl3670` touch driver).
-2. Add `reterminal/reterminal-d1001.yaml` with the same `secrets.yaml` values as
-   the Indicator. The logo is downloaded from this repo at compile time, so
-   nothing needs copying next to it, but the build needs network access and the
-   repo has to stay public.
+2. Build `reterminal/reterminal-d1001.yaml` with the same `secrets.yaml` values
+   as the Indicator, again from a checkout so `common/` is found. The logo is
+   downloaded from this repo at compile time, so nothing needs copying next to
+   it, but the build needs network access and the repo has to stay public.
 3. Pick the orientation with the `rotation` substitution: `"0"` is portrait
    (the panel's native orientation), `"90"` or `"270"` is landscape on the
    included stand. The layout adapts to either.
@@ -331,7 +377,8 @@ wrong place after changing `rotation`, add a `transform:` to `touchscreen:`.
 With two displays, the result-time slider on either one sets it for both: the
 reTerminal follows the retained `settings/result_sec` value. The Indicator
 pushes its own stored value when the Pi comes online, so after a Pi restart the
-Indicator's setting wins.
+Indicator's setting wins. That is the `owns_result_sec` substitution — exactly
+one display sets it to `"true"`.
 
 The D1001's camera is not used: ESPHome has no driver for it yet.
 

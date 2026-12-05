@@ -1,19 +1,36 @@
 # =============================================================================
 # Basil Capture - reTerminal D1001 Status Display (ESPHome)
 # =============================================================================
-# An 8" (800x1280) second display for Basil Capture. It speaks exactly the same
-# MQTT protocol as the SenseCAP Indicator (indicator/indicator-d1.yaml), so it
-# can run alongside the Indicator or replace it. Screens, colors, Undo, the
-# shopping-list button, the countdown bar and the Settings page all behave the
-# same; only the layout is scaled up.
+# An 8" (800x1280, ESP32-P4) second display for Basil Capture. It can run
+# alongside the SenseCAP Indicator or replace it.
 #
-# Differences from the Indicator build:
+# This file is the reTerminal's half of the firmware, and only its half: the
+# chip and the hardware it is wired to, plus the LVGL widget tree laid out for
+# an 800x1280 panel. Everything it DOES - the MQTT topics, the state it keeps,
+# refresh_screen and the rest of the screen logic - lives in
+# common/basil-display.yaml, which the Indicator includes too. The two
+# displays therefore behave identically by construction rather than by
+# somebody remembering to make the same edit twice.
+#
+# So this file owns:
+#   - esp32:/psram:/esp_ldo:/esp32_hosted:/i2c:/xl9535:/switch:/display:/
+#     touchscreen:/binary_sensor:
+#   - mqtt: broker/username/password, plus the one subscription that is this
+#     display's alone (see below)
+#   - lvgl:, every widget, at this panel's sizes and fonts
+#   - the handful of substitutions the shared package asks each device for
+#
+# The widget ids below are the contract with that package: it shows, hides and
+# writes to them by name. Renaming one here breaks this build (and only this
+# one), which is the failure we want.
+#
+# What differs from the Indicator, beyond size:
 #   - Its birth/LWT topic is basil/capture/reterminal/availability. The Pi
 #     answers any display's birth message with a fresh "ready" (see
 #     display_availability_topics in pi/config.example.yaml).
-#   - It FOLLOWS the retained result_sec setting instead of pushing its own
-#     whenever the Pi comes online, so two displays never fight over it. Moving
-#     the slider here still publishes the new value, and the Indicator's slider
+#   - It FOLLOWS the retained result_sec setting instead of pushing its own, so
+#     two displays never fight over it (owns_result_sec below). Moving the
+#     slider here still publishes the new value, and the Indicator's slider
 #     simply isn't updated until its next reboot.
 #   - The layout uses alignment rather than fixed coordinates, so it works in
 #     portrait (rotation 0, the panel's native orientation) and landscape
@@ -29,66 +46,37 @@
 # First flash over USB-C; afterwards OTA.
 # =============================================================================
 
+packages:
+  basil_display: !include ../common/basil-display.yaml
+
 substitutions:
   name: basil-capture-reterminal
   friendly_name: Basil Capture reTerminal
   # 0 = portrait (native). 90 or 270 = landscape on the included stand.
   # If taps land in the wrong place after changing this, see touchscreen:.
   rotation: "0"
-  startup_grace: 90s
-  # Must match pi/config.yaml -> mqtt (these are also the Pi's defaults).
-  status_topic: basil/capture/status
-  pi_availability_topic: basil/capture/availability
+  # This display's own birth/LWT topic. The Pi answers it with a fresh
+  # "ready" (display_availability_topics in pi/config.example.yaml). Every
+  # other topic comes from the shared package.
   self_availability_topic: basil/capture/reterminal/availability
-  undo_topic: basil/capture/undo
-  list_topic: basil/capture/shopping_list
-  result_sec_topic: basil/capture/settings/result_sec
-  # What a scan does: consume (default), opened or discard. Retained.
-  scan_mode_topic: basil/capture/settings/scan_mode
-  # Token a result screen sends back when +1 is tapped, asking the Pi
-  # for one more of the same. Never retained: it is an action.
-  repeat_topic: basil/capture/repeat
-  print_topic: basil/capture/print_label
-  # Pi -> displays, retained: the rows of the Recent page.
-  history_topic: basil/capture/history
-  ready_topic: basil/capture/ready
-  # --- Basil brand palette (same as the Indicator) ---
-  color_bg: "0x5A3A4E"
-  color_bg_dark: "0x3A2130"
-  color_success: "0x6FB06B"
-  color_error: "0xC0392B"
-  color_scanning: "0x8E6C88"
-  color_queued: "0xC98A2C"
-  color_bracket: "0xC9B8C4"
-  color_text: "0xFFFFFF"
-  color_text_dim: "0xC9B8C4"
-  color_badge_text: "0x3A2130"
+  # This display follows the result-screen time rather than owning it: it
+  # never pushes its stored value at the Pi, and instead takes whatever is
+  # retained on ${result_sec_topic} (the subscription further down). The
+  # Indicator is the one that owns it.
+  owns_result_sec: "false"
+  # Where refresh_screen re-anchors the text column and the footer after each
+  # text change. These have to match the lvgl: layout further down - move a
+  # widget there and this moves with it.
+  status_group_dy: "60"
+  footer_dy: "-32"
 
 esphome:
   name: ${name}
   friendly_name: ${friendly_name}
   min_version: 2026.10.0
   name_add_mac_suffix: false
-  on_boot:
-    priority: -100
-    then:
-      - delay: 500ms
-      - lambda: 'ESP_LOGI("basil", "Booted - waiting for first status message");'
-      - script.execute: refresh_screen
-      - script.execute: screen_sleep
-      - script.execute: startup_timeout
-      # Ask a Pi that's already up for a fresh "ready" now that we're
-      # subscribed (the birth message can go out before the subscription).
-      - mqtt.publish:
-          topic: ${self_availability_topic}
-          payload: online
-          retain: true
-      - lambda: |-
-          if (id(result_sec_setting) < 2)  id(result_sec_setting) = 2;
-          if (id(result_sec_setting) > 10) id(result_sec_setting) = 10;
-          if (id(screen_timeout_idx) < 0) id(screen_timeout_idx) = 0;
-          if (id(screen_timeout_idx) > 6) id(screen_timeout_idx) = 6;
-      - script.execute: sync_settings_widgets
+  # on_boot is in the shared package: it is all script.execute calls into the
+  # logic that lives there.
 
 # --- ESP32-P4 -----------------------------------------------------------------
 esp32:
@@ -282,159 +270,24 @@ font:
              "\U0000e8ad"]
 
 # --- MQTT ---------------------------------------------------------------------
+# The connection, plus the one subscription that is this display's alone.
+# Every other topic, and all the handlers, are in the shared package.
+# broker/username/password cannot move there with them: !secret is resolved
+# against the folder of the file being built, so they have to sit next to this
+# folder's secrets.yaml.
 mqtt:
   broker: !secret mqtt_broker
   username: !secret mqtt_username
   password: !secret mqtt_password
-  birth_message:
-    topic: ${self_availability_topic}
-    payload: online
-  will_message:
-    topic: ${self_availability_topic}
-    payload: offline
 
-  on_connect:
-    - lambda: |-
-        if (!id(broker_up)) ESP_LOGI("basil", "MQTT broker connected");
-        id(broker_up) = true;
-    - script.execute: refresh_screen
-  on_disconnect:
-    - lambda: |-
-        if (id(broker_up)) ESP_LOGW("basil", "MQTT broker disconnected");
-        id(broker_up) = false;
-    - script.execute: refresh_screen
-    - if:
-        condition:
-          lambda: 'return !id(starting_up);'
-        then:
-          - light.turn_on: backlight
-          - script.execute: screen_sleep
-
-  on_json_message:
-    # Recent transactions, retained, newest first.
-    - topic: ${history_topic}
-      then:
-        - lambda: |-
-            id(hist_id_0) = std::string(x["items"][0]["id"] | "");
-            id(hist_id_1) = std::string(x["items"][1]["id"] | "");
-            id(hist_id_2) = std::string(x["items"][2]["id"] | "");
-            id(hist_id_3) = std::string(x["items"][3]["id"] | "");
-            id(hist_id_4) = std::string(x["items"][4]["id"] | "");
-        - lvgl.label.update:
-            id: lbl_hist_0
-            text: !lambda 'return std::string(x["items"][0]["name"] | "");'
-        - lvgl.label.update:
-            id: lbl_hist_1
-            text: !lambda 'return std::string(x["items"][1]["name"] | "");'
-        - lvgl.label.update:
-            id: lbl_hist_2
-            text: !lambda 'return std::string(x["items"][2]["name"] | "");'
-        - lvgl.label.update:
-            id: lbl_hist_3
-            text: !lambda 'return std::string(x["items"][3]["name"] | "");'
-        - lvgl.label.update:
-            id: lbl_hist_4
-            text: !lambda 'return std::string(x["items"][4]["name"] | "");'
-        - script.execute: sync_history
-    - topic: ${status_topic}
-      then:
-        - text_sensor.template.publish:
-            id: scan_status
-            state: !lambda 'return std::string(x["status"] | "");'
-        - text_sensor.template.publish:
-            id: scan_title
-            state: !lambda 'return std::string(x["title"] | "");'
-        - text_sensor.template.publish:
-            id: scan_body
-            state: !lambda 'return std::string(x["body"] | "");'
-        - text_sensor.template.publish:
-            id: scan_badge
-            state: !lambda 'return std::string(x["badge"] | "");'
-        - text_sensor.template.publish:
-            id: scan_undo_id
-            state: !lambda 'return std::string(x["undo_id"] | "");'
-        - text_sensor.template.publish:
-            id: scan_list_id
-            state: !lambda 'return std::string(x["list_id"] | "");'
-        # Token for the +1 button ("" hides it). The Pi checks it, so a tap
-        # from a screen that has already been replaced is simply ignored.
-        - text_sensor.template.publish:
-            id: scan_repeat_id
-            state: !lambda 'return std::string(x["repeat_id"] | "");'
-        # Grocy product id for the print button ("" hides it). Only Inventory
-        # results carry one - nothing else offers a label.
-        - text_sensor.template.publish:
-            id: scan_print_id
-            state: !lambda 'return std::string(x["print_id"] | "");'
-        - lambda: 'id(result_ms) = x["timeout_ms"] | 0;'
-        - lambda: |-
-            ESP_LOGI("basil", "MQTT status: %s | title='%s' body='%s' badge='%s' timeout=%dms",
-                     id(scan_status).state.c_str(), id(scan_title).state.c_str(),
-                     id(scan_body).state.c_str(), id(scan_badge).state.c_str(),
-                     id(result_ms));
-        - script.execute: refresh_screen
-        - if:
-            condition:
-              lambda: 'return id(scan_status).state != "idle" && !id(scan_status).state.empty();'
-            then:
-              - light.turn_on: backlight
-              - lvgl.page.show: main_page
-        - if:
-            condition:
-              lambda: |-
-                return (!id(scan_undo_id).state.empty() ||
-                        !id(scan_list_id).state.empty() ||
-                        !id(scan_repeat_id).state.empty()) && id(result_ms) > 0;
-            then:
-              - script.execute: undo_expire
-        - script.execute: screen_sleep
-
+  # Follow the shared result-screen time, whoever set it (this slider, the
+  # Indicator's, or a retained value from before we booted). This is the other
+  # half of owns_result_sec: the owner publishes its stored value whenever the
+  # Pi comes online, and a follower takes whatever is on the broker.
+  #
+  # ESPHome concatenates this list with the package's, so this is an extra
+  # subscription alongside the shared ones, not a replacement for them.
   on_message:
-    # Scan mode, set from either display. Retained, so this also restores the
-    # mode on reconnect after the Pi or the broker restarts.
-    - topic: ${scan_mode_topic}
-      then:
-        - lambda: |-
-            int i;
-            if      (x == "consume")   i = 0;
-            else if (x == "opened")    i = 1;
-            else if (x == "discard")   i = 2;
-            else if (x == "inventory") i = 3;
-            else return;            // unknown value: keep what we have
-            if (i == id(scan_mode_idx)) return;
-            id(scan_mode_idx) = i;
-            ESP_LOGI("basil", "Scan mode is now %s", x.c_str());
-        - script.execute: sync_mode_widget
-    - topic: ${pi_availability_topic}
-      then:
-        - lambda: |-
-            bool now_online = (x == "online");
-            if (now_online != id(pi_online)) {
-              ESP_LOGI("basil", "Pi availability: %s -> %s",
-                       id(pi_online) ? "online" : "offline",
-                       now_online ? "online" : "offline");
-            }
-            id(pi_online) = now_online;
-        - script.execute: refresh_screen
-        - if:
-            condition:
-              lambda: 'return !id(pi_online) && !id(starting_up);'
-            then:
-              - light.turn_on: backlight
-        - script.execute: screen_sleep
-
-    - topic: ${ready_topic}
-      then:
-        - lambda: |-
-            if (id(starting_up)) ESP_LOGI("basil", "Pi ready - startup complete");
-            id(starting_up) = false;
-            id(pi_online) = true;
-            id(broker_up) = true;
-        - script.execute: refresh_screen
-        - script.execute: screen_sleep
-
-    # Follow the shared result-screen time, whoever set it (this slider, the
-    # Indicator's, or a retained value from before we booted).
     - topic: ${result_sec_topic}
       then:
         - lambda: |-
@@ -445,74 +298,6 @@ mqtt:
               id(result_sec_setting) = v;
             }
         - script.execute: sync_settings_widgets
-
-globals:
-  - id: pi_online
-    type: bool
-    restore_value: no
-    initial_value: "true"
-  - id: starting_up
-    type: bool
-    restore_value: no
-    initial_value: "true"
-  - id: broker_up
-    type: bool
-    restore_value: no
-    initial_value: "false"
-  - id: result_ms
-    type: int
-    restore_value: no
-    initial_value: "0"
-  - id: result_sec_setting
-    type: int
-    restore_value: yes
-    initial_value: "5"
-  # 0=15 s  1=30 s  2=1 min  3=2 min  4=5 min  5=10 min  6=Never
-  - id: screen_timeout_idx
-    type: int
-    restore_value: yes
-    initial_value: "2"
-  # 0=consume 1=opened 2=discard. Deliberately not kept in flash: discard is
-  # sticky and destructive, so a power cycle lands back on plain consume.
-  - id: scan_mode_idx
-    type: int
-    restore_value: no
-    initial_value: "0"
-  # Transaction id behind each Recent row, filled from the retained
-  # history message. Empty means the row is hidden.
-  - id: hist_id_0
-    type: std::string
-    restore_value: no
-  - id: hist_id_1
-    type: std::string
-    restore_value: no
-  - id: hist_id_2
-    type: std::string
-    restore_value: no
-  - id: hist_id_3
-    type: std::string
-    restore_value: no
-  - id: hist_id_4
-    type: std::string
-    restore_value: no
-
-text_sensor:
-  - platform: template
-    id: scan_status
-  - platform: template
-    id: scan_title
-  - platform: template
-    id: scan_body
-  - platform: template
-    id: scan_badge
-  - platform: template
-    id: scan_undo_id
-  - platform: template
-    id: scan_list_id
-  - platform: template
-    id: scan_repeat_id
-  - platform: template
-    id: scan_print_id
 
 # --- LVGL UI ------------------------------------------------------------------
 # Everything is positioned by alignment and percentages, not absolute x/y, so
@@ -1459,300 +1244,3 @@ lvgl:
                   align: CENTER
                   text_color: ${color_badge_text}
                   text_font: font_bold_48
-
-# --- Scripts ------------------------------------------------------------------
-script:
-  - id: refresh_screen
-    then:
-      - lambda: |-
-          auto show = [](lv_obj_t* o, bool visible) {
-            if (visible) lv_obj_clear_flag(o, LV_OBJ_FLAG_HIDDEN);
-            else         lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
-          };
-
-          // Settings (idle) and Undo (undoable success) share the top-right
-          // slot - never both. The cart only appears next to Undo.
-          auto set_header_buttons = [&](bool settings, bool undo, bool list,
-                                        bool repeat, bool print_label) {
-            show(id(btn_settings), settings);
-            // Recent rides with the gear: both are idle-only.
-            show(id(btn_recent), settings);
-            // The mode selector (at the bottom of the screen, not up
-            // here) is offered exactly when Settings is: on idle.
-            show(id(mode_bar), settings);
-            show(id(btn_inventory), settings);
-            show(id(btn_undo), undo);
-            show(id(btn_list), list);
-            show(id(btn_repeat), repeat);
-            show(id(btn_print), print_label);
-          };
-
-          auto stop_countdown = []() {
-            lv_anim_del(id(countdown_bar), nullptr);
-            lv_obj_add_flag(id(countdown_bar), LV_OBJ_FLAG_HIDDEN);
-          };
-
-          // Drains from the panel's current width, so it is right in either
-          // orientation.
-          auto start_countdown = [](uint32_t ms) {
-            lv_anim_del(id(countdown_bar), nullptr);
-            lv_obj_update_layout(id(bg_panel));
-            int32_t full = lv_obj_get_width(id(bg_panel));
-            lv_obj_set_width(id(countdown_bar), full);
-            lv_obj_clear_flag(id(countdown_bar), LV_OBJ_FLAG_HIDDEN);
-            lv_anim_t a;
-            lv_anim_init(&a);
-            lv_anim_set_var(&a, id(countdown_bar));
-            lv_anim_set_exec_cb(&a, [](void* obj, int32_t v) {
-              lv_obj_set_width((lv_obj_t*) obj, v);
-            });
-            lv_anim_set_values(&a, full, 0);
-            lv_anim_set_time(&a, ms);
-            lv_anim_start(&a);
-          };
-
-          // Only the column and footer are re-aligned; flex owns the labels.
-          auto realign = []() {
-            lv_obj_update_layout(id(status_group));
-            lv_obj_align(id(status_group), LV_ALIGN_CENTER,     0,  60);
-            lv_obj_align(id(lbl_footer),   LV_ALIGN_BOTTOM_MID, 0, -32);
-          };
-
-          // Shared by Starting Up and both offline screens.
-          auto simple_screen = [&](uint32_t bg, const char* title,
-                                   const char* body, const char* footer) {
-            lv_obj_set_style_bg_color(id(bg_panel), lv_color_hex(bg), 0);
-            show(id(reticle), false);
-            set_header_buttons(false, false, false, false, false);
-            lv_label_set_text(id(lbl_title), title);
-            lv_label_set_text(id(lbl_body), body);
-            show(id(lbl_body), body[0] != '\0');
-            show(id(stock_badge), false);
-            lv_label_set_text(id(lbl_footer), footer);
-            stop_countdown();
-            realign();
-          };
-
-          show(id(boot_spinner), id(starting_up));
-
-          if (id(starting_up)) {
-            ESP_LOGI("basil", "render: starting up");
-            simple_screen(${color_bg}, "Starting Up", "", "waiting for scanner...");
-            return;
-          }
-          if (!id(broker_up)) {
-            ESP_LOGI("basil", "render: OFFLINE (MQTT broker unreachable)");
-            simple_screen(${color_bg_dark}, "Basil Capture", "offline", "can't reach server...");
-            return;
-          }
-          if (!id(pi_online)) {
-            ESP_LOGI("basil", "render: OFFLINE (Pi unavailable)");
-            simple_screen(${color_bg_dark}, "Basil Capture", "offline", "waiting for scanner...");
-            return;
-          }
-
-          std::string s     = id(scan_status).state;
-          std::string title = id(scan_title).state;
-          std::string body  = id(scan_body).state;
-          std::string badge = id(scan_badge).state;
-
-          if (s == "idle" || s.empty()) {
-            ESP_LOGI("basil", "render: idle (Ready to Scan)");
-            lv_obj_set_style_bg_color(id(bg_panel), lv_color_hex(${color_bg}), 0);
-            show(id(reticle), true);
-            set_header_buttons(true, false, false, false, false);
-            lv_label_set_text(id(lbl_title), "Ready to Scan");
-            // Deliberately ignores the body the Pi sends with idle (it words
-            // it per scan mode): this screen stays put, as it does in the
-            // Basil app, and the mode pill is what shows the mode.
-            lv_label_set_text(id(lbl_body), "");
-            show(id(lbl_body), false);
-            lv_label_set_text(id(lbl_badge), "");
-            show(id(stock_badge), false);
-            lv_label_set_text(id(lbl_footer), "");
-            stop_countdown();
-            realign();
-            return;
-          }
-
-          uint32_t color = ${color_bg};
-          if      (s == "success")  color = ${color_success};
-          else if (s == "error")    color = ${color_error};
-          else if (s == "scanning") color = ${color_scanning};
-          else if (s == "queued")   color = ${color_queued};
-          // A lookup changed nothing, so it gets the neutral header color
-          // rather than the green that means "booked".
-          else if (s == "found")    color = ${color_bg_dark};
-
-          ESP_LOGI("basil", "render: %s | title='%s' badge='%s'",
-                   s.c_str(), title.c_str(), badge.c_str());
-          lv_obj_set_style_bg_color(id(bg_panel), lv_color_hex(color), 0);
-          show(id(reticle), false);
-          // "found" is Inventory's result: nothing was booked, so there is
-          // nothing to undo or repeat - just the cart and the label.
-          bool result_with_list = (s == "success" || s == "found");
-          set_header_buttons(false,
-                             s == "success" && !id(scan_undo_id).state.empty(),
-                             result_with_list && !id(scan_list_id).state.empty(),
-                             s == "success" && !id(scan_repeat_id).state.empty(),
-                             s == "found" && !id(scan_print_id).state.empty());
-          lv_label_set_text(id(lbl_title), title.c_str());
-          lv_label_set_text(id(lbl_body), body.c_str());
-          show(id(lbl_body), !body.empty());
-          lv_label_set_text(id(lbl_badge), badge.c_str());
-          show(id(stock_badge), !badge.empty());
-          lv_label_set_text(id(lbl_footer), "");
-
-          if (id(result_ms) > 0) start_countdown((uint32_t) id(result_ms));
-          else                   stop_countdown();
-          realign();
-
-  # Push the stored settings into the Settings page widgets.
-  - id: sync_settings_widgets
-    then:
-      - lvgl.slider.update:
-          id: settings_slider
-          value: !lambda 'return id(result_sec_setting);'
-      - lvgl.label.update:
-          id: lbl_setting_value
-          text:
-            format: "%d s"
-            args: ['id(result_sec_setting)']
-      - lvgl.slider.update:
-          id: timeout_slider
-          value: !lambda 'return id(screen_timeout_idx);'
-      - lvgl.label.update:
-          id: lbl_timeout_value
-          text: !lambda |-
-            static const char* const names[] = {"15 s", "30 s", "1 min", "2 min", "5 min", "10 min", "Never"};
-            int i = id(screen_timeout_idx);
-            if (i < 0) i = 0;
-            if (i > 6) i = 6;
-            return std::string(names[i]);
-
-  # Backlight sleep; every wake source restarts it. Never (index 6) skips it.
-  - id: screen_sleep
-    mode: restart
-    then:
-      - if:
-          condition:
-            lambda: 'return id(screen_timeout_idx) < 6;'
-          then:
-            - delay: !lambda |-
-                static const uint32_t secs[] = {15, 30, 60, 120, 300, 600};
-                int i = id(screen_timeout_idx);
-                if (i < 0) i = 0;
-                if (i > 5) i = 5;
-                return secs[i] * 1000;
-            - if:
-                condition:
-                  lambda: |-
-                    std::string s = id(scan_status).state;
-                    bool active = id(pi_online) && id(broker_up) &&
-                        (s == "scanning" || s == "success" ||
-                         s == "error" || s == "queued" || s == "found");
-                    return !active && !id(starting_up);
-                then:
-                  - light.turn_off: backlight
-                  # A dark screen ends the session, so the mode goes back to
-                  # Consume. Opened and Discard are sticky and change what a
-                  # scan does to stock; whoever walks up next should not
-                  # inherit one from whoever was here before. Retained, so
-                  # the Pi and the other display follow.
-                  - if:
-                      condition:
-                        lambda: 'return id(scan_mode_idx) != 0;'
-                      then:
-                        - lambda: |-
-                            ESP_LOGI("basil", "Screen asleep: scan mode back to consume");
-                            id(scan_mode_idx) = 0;
-                        - script.execute: sync_mode_widget
-                        - mqtt.publish:
-                            topic: ${scan_mode_topic}
-                            payload: "consume"
-                            retain: true
-
-  - id: undo_expire
-    mode: restart
-    then:
-      - delay: !lambda 'return id(result_ms);'
-      - lambda: |-
-          lv_obj_add_flag(id(btn_undo), LV_OBJ_FLAG_HIDDEN);
-          lv_obj_add_flag(id(btn_list), LV_OBJ_FLAG_HIDDEN);
-          lv_obj_add_flag(id(btn_repeat), LV_OBJ_FLAG_HIDDEN);
-          lv_obj_add_flag(id(btn_print), LV_OBJ_FLAG_HIDDEN);
-
-  - id: startup_timeout
-    then:
-      - delay: ${startup_grace}
-      - if:
-          condition:
-            lambda: 'return id(starting_up);'
-          then:
-            - lambda: |-
-                ESP_LOGW("basil", "Pi did not come online within ${startup_grace}");
-                id(starting_up) = false;
-            - script.execute: refresh_screen
-            - light.turn_on: backlight
-            - script.execute: screen_sleep
-
-  # Repaint the mode pill from scan_mode_idx, after a tap or a retained value.
-  # Show a Recent row only where the Pi gave us an id.
-  - id: sync_history
-    then:
-      - lambda: |-
-          lv_obj_t* rows[] = {id(row_hist_0), id(row_hist_1), id(row_hist_2), id(row_hist_3), id(row_hist_4)};
-          std::string* ids[] = {&id(hist_id_0), &id(hist_id_1), &id(hist_id_2), &id(hist_id_3), &id(hist_id_4)};
-          bool any = false;
-          for (int i = 0; i < 5; i++) {
-            if (ids[i]->empty()) {
-              lv_obj_add_flag(rows[i], LV_OBJ_FLAG_HIDDEN);
-            } else {
-              lv_obj_clear_flag(rows[i], LV_OBJ_FLAG_HIDDEN);
-              any = true;
-            }
-          }
-          if (any) lv_obj_add_flag(id(lbl_hist_empty), LV_OBJ_FLAG_HIDDEN);
-          else     lv_obj_clear_flag(id(lbl_hist_empty), LV_OBJ_FLAG_HIDDEN);
-
-  - id: sync_mode_widget
-    then:
-      - lambda: |-
-          int i = id(scan_mode_idx);
-          if (i < 0 || i > 3) i = 0;
-
-          // One segment is filled at a time; the rest sink into the bar.
-          // Consume's fill is the body purple - a tonal lift off the bar and
-          // nothing more, because it is what a scan does anyway and a loud
-          // chip would be shouting the expected. Opened and Discard carry
-          // the colors their result screens use: those change the outcome,
-          // so they are meant to catch the eye from across the kitchen.
-          static const uint32_t fills[] = {
-            ${color_bg}, ${color_scanning}, ${color_error}};
-          static const uint32_t fgs[] = {
-            ${color_text}, ${color_text}, ${color_text}};
-          lv_obj_t* segs[] = {id(btn_mode_0), id(btn_mode_1), id(btn_mode_2)};
-          lv_obj_t* labels[] = {id(lbl_mode_0), id(lbl_mode_1), id(lbl_mode_2)};
-          for (int s = 0; s < 3; s++) {
-            bool on = (s == i);
-            lv_obj_set_style_bg_color(segs[s], lv_color_hex(fills[s]), 0);
-            lv_obj_set_style_bg_opa(segs[s], on ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
-            lv_obj_set_style_text_color(
-                labels[s], lv_color_hex(on ? fgs[s] : ${color_text_dim}), 0);
-          }
-
-          // Inventory is its own pill: it books nothing, so it is not one of
-          // the three and never shares their highlight.
-          bool inv = (i == 3);
-          lv_obj_set_style_bg_color(
-              id(btn_inventory),
-              lv_color_hex(inv ? ${color_text} : ${color_bg_dark}), 0);
-          lv_obj_set_style_text_color(
-              id(lbl_inventory),
-              lv_color_hex(inv ? ${color_badge_text} : ${color_text_dim}), 0);
-
-  - id: settings_autoclose
-    mode: restart
-    then:
-      - delay: 30s
-      - lvgl.page.show: main_page
