@@ -75,6 +75,18 @@ tools/
 
 `status` is one of `idle`, `scanning`, `success`, `error`, `queued`.
 
+### Tests
+
+The Pi logic has unit tests — no broker, no Grocy, no screen. From `pi/`:
+
+```
+python3 -m unittest discover -s tests
+```
+
+They cover the parts with real logic in them: the offline queue's ordering and
+crash recovery, the scan-mode wording, the +1 that folds into a running total,
+undo across several transactions, and the Recent list.
+
 ### Recent
 
 Undo used to last only as long as the result screen. **Settings → Recent** now
