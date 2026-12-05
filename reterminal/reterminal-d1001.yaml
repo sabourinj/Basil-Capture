@@ -703,13 +703,21 @@ lvgl:
                   x: 186
                   align: LEFT_MID
         # Settings content in a flex column so it centers in either orientation.
+        # The column is sized to its content, and children are clipped to it, so
+        # it needs room for the knob overhang: each knob's pad_all draws 16 px
+        # past its track, and the last slider sits flush with the bottom edge,
+        # which flattened the bottom of that knob. The matching top pad keeps
+        # the content centered where it was.
         - obj:
             align: CENTER
             width: 80%
             height: SIZE_CONTENT
             bg_opa: TRANSP
             border_width: 0
-            pad_all: 0
+            pad_left: 0
+            pad_right: 0
+            pad_top: 16
+            pad_bottom: 16
             scrollable: false
             layout:
               type: flex
