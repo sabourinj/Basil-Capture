@@ -159,7 +159,7 @@ def do_checkout(cfg, branch):
         git("checkout", branch)
     else:
         git("checkout", "-b", branch, "--track", f"origin/{branch}")
-    return f"Now on {branch}"
+    return f"Now on {branch}. Restart the scanner to run it."
 
 
 def do_pull(cfg):
@@ -167,7 +167,10 @@ def do_pull(cfg):
         raise CommandError("Tracked files have uncommitted changes. "
                            "Sort them out over SSH first.")
     # --ff-only so this can never invent a merge commit on the Pi.
-    return git("pull", "--ff-only")
+    out = git("pull", "--ff-only")
+    if "up to date" in out.lower():
+        return out
+    return f"{out}\nRestart the scanner to run it."
 
 
 def do_restart(cfg):
@@ -208,6 +211,7 @@ form { display:inline; }
 .msg { background:#6FB06B; color:#13240f; }
 .err { background:#C0392B; color:#fff; }
 .warn { color:#C98A2C; }
+.hint { color:#C9B8C4; font-size:14px; margin:-.5rem 0 1rem; }
 pre { background:#2a1824; padding:.75rem; border-radius:8px; overflow:auto;
       font-size:12px; max-height:18rem; }
 input[type=password] { font:inherit; padding:.6rem; border-radius:8px;
@@ -265,13 +269,17 @@ def main_page(cfg, token, message=None, error=None):
                "<button>Switch branch</button></form>")
 
     out.append("<div class='card row'>")
-    for action, label, cls in (("fetch", "Fetch", "secondary"),
-                               ("pull", "Pull", ""),
-                               ("restart", "Restart service", "secondary")):
+    for action, label, cls in (("fetch", "Check for updates", "secondary"),
+                               ("pull", "Update this branch", ""),
+                               ("restart", "Restart scanner", "secondary")):
         out.append(f"<form method=post action='/act'>{hidden}"
                    f"<input type=hidden name=action value={action}>"
                    f"<button class='{cls}'>{label}</button></form>")
     out.append("</div>")
+    out.append("<p class=hint>Check for updates asks GitHub what is new and "
+               "changes nothing here. Update this branch brings those commits "
+               "down. Switching or updating does not take effect until you "
+               "restart the scanner.</p>")
 
     out.append("<div class=card><strong>Service log</strong><pre>"
                f"{html.escape(service_log(cfg['service']))}</pre></div>")
