@@ -105,6 +105,13 @@ web_admin:
   # see the README. Without one the button reports that it needs a password
   # and changes nothing.
   service: "basil-capture"
+  # The page also watches the scanner over MQTT - scan mode, the screen now
+  # showing, the last item, the queue - and offers a live log of the
+  # basil/capture topics. It reuses the mqtt section above, read-only and
+  # under its own client id, and publishes nothing. Set this to false to
+  # leave the broker alone; with no mqtt section there is nothing to watch
+  # and the panel says so.
+  # mqtt: true
 
 behavior:
   # HTTP timeout for a single Grocy request. Note that one scan makes TWO

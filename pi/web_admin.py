@@ -6,6 +6,10 @@ fetch / checkout / pull / restart. That is the whole feature set: it exists so
 "try the other branch on the real hardware" is three taps on a phone rather
 than finding a laptop.
 
+It also listens on MQTT, read-only, so the page can say what the scanner is
+actually doing - which mode it is in, what it last saw, whether it came back
+after the restart you just asked for. See basil_capture/mqtt_tap.py.
+
 Run as its own systemd service, separate from the capture service, so a crash
 here can never stop scans - and so restarting the scanner from this page
 doesn't restart the thing serving the page.
@@ -37,6 +41,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, unquote
 
 import yaml
+
+# Only needed for the MQTT panel. The page's real job is fixing a Pi that
+# isn't working, so a missing paho must not be what stops it loading.
+try:
+    from basil_capture.mqtt_tap import MqttTap
+except ImportError:                                     # pragma: no cover
+    MqttTap = None
 
 # Derive the repo from where this file lives, so the service works whatever
 # the checkout is called and whoever owns it - the unit file's paths and the
@@ -318,6 +329,14 @@ pre { background:#2a1824; padding:.75rem; border-radius:8px; overflow:auto;
       font-size:12px; max-height:18rem; }
 /* flex:1 so it shares the login card's row with the Unlock button rather
    than pushing it onto a line of its own. */
+a { color:#fff; }
+.log { font-size:12px; font-family:ui-monospace,monospace; }
+.ev { padding:.4rem 0; border-top:1px solid #5A3A4E; }
+.ev:first-child { border-top:0; padding-top:0; }
+.evhead { color:#C9B8C4; }
+/* break-all, not break-word: a payload is one long JSON token with no
+   spaces to break at, and it must not push the page sideways. */
+.evbody { word-break:break-all; margin-top:.1rem; }
 input[type=password] { font:inherit; padding:.6rem; border-radius:8px;
                        border:0; flex:1 1 12rem; min-width:0; }
 """
@@ -376,6 +395,105 @@ def checked_line(st):
     return html.escape(st.get("checked") or "not yet")
 
 
+def dash(value):
+    """A value, or an em dash. Nothing here is guaranteed to have arrived."""
+    return html.escape(str(value)) if value not in (None, "") else "&mdash;"
+
+
+def ago(ts):
+    """Seconds-since-the-epoch as words, for a timestamp out of a payload."""
+    try:
+        secs = int(time.time() - float(ts))
+    except (TypeError, ValueError):
+        return None
+    if secs < 0:
+        return None
+    if secs < 60:
+        return f"{secs}s ago"
+    if secs < 3600:
+        return f"{secs // 60}m ago"
+    return f"{secs // 3600}h ago"
+
+
+def capture_card(tap, link=True):
+    """What the scanner is doing, from the broker rather than from here.
+
+    The whole card is about a service this one deliberately knows nothing
+    about, so every line degrades to a dash: no broker, no retained state,
+    or a Pi that has never run are all "we don't know", not errors.
+    """
+    if tap is None:
+        return ("<div class=card><strong>Scanner</strong>"
+                "<p class=hint style='margin:.5rem 0 0'>No <code>mqtt</code> "
+                "section in config.yaml, so this page can't see what the "
+                "scanner is doing.</p></div>")
+
+    s = tap.snapshot()
+    if s["error"]:
+        note = f" <span class=warn>· {html.escape(s['error'])}</span>"
+    elif not s["connected"]:
+        note = " <span class=warn>· connecting</span>"
+    else:
+        note = ""
+
+    # The retained availability topic says what the broker last heard, which
+    # after a power cut is "online" for a Pi that is anything but - so it is
+    # labelled as the broker's opinion, not as the truth.
+    if s["available"] is None:
+        avail = "&mdash;"
+    elif s["online"]:
+        avail = "online"
+    else:
+        avail = "<span class=warn>offline</span>"
+
+    seen = ago(s["at"])
+    last = dash(s["last"]) + (f" <span class=hint>· {html.escape(seen)}</span>"
+                              if seen else "")
+    more = ("<p class=hint style='margin:.5rem 0 0'>"
+            "<a href='/mqtt'>Live MQTT log &rarr;</a></p>") if link else ""
+    return ("<div class=card>"
+            f"<dl><dt>Mode</dt><dd>{dash(s['mode_name'])}</dd>"
+            f"<dt>Screen</dt><dd>{dash(s['status_name'])}</dd>"
+            f"<dt>Last item</dt><dd>{last}</dd>"
+            f"<dt>Queued</dt><dd>{dash(s['queue'])}</dd>"
+            f"<dt>Broker says</dt><dd>{avail}{note}</dd></dl>"
+            f"{more}</div>")
+
+
+def mqtt_page(tap, token):
+    """The live tail. Its own page so the index doesn't have to reload - and
+    doesn't have to re-run a git fetch and a journalctl - every few seconds."""
+    out = [capture_card(tap, link=False)]
+    if tap is None:
+        return page("".join(out) + "<p><a href='/'>&larr; Back</a></p>")
+
+    # Each message is a stacked block rather than a table row: a status
+    # payload is 250 characters of JSON and a phone is 375 px wide, so
+    # anything with columns either overflows sideways or squeezes the
+    # payload into a ribbon.
+    rows = []
+    for e in tap.log():
+        when = time.strftime("%H:%M:%S", time.localtime(e["t"]))
+        flag = " <b title='retained'>R</b>" if e["retained"] else ""
+        rows.append(f"<div class=ev><div class=evhead>{when} "
+                    f"{html.escape(e['topic'])}{flag}</div>"
+                    f"<div class=evbody>{html.escape(e['payload'])}</div></div>")
+    if rows:
+        out.append("<div class='card log'>" + "".join(rows) + "</div>")
+    else:
+        out.append("<div class=card><strong>MQTT log</strong>"
+                   "<p class=hint style='margin:.5rem 0 0'>Nothing yet. "
+                   "Retained state arrives the moment the broker answers; "
+                   "everything else appears as it happens.</p></div>")
+    out.append(f"<p class=hint>Newest first, the last {tap.capacity} "
+               "messages, held in memory only. <b>R</b> marks a retained "
+               "message - state the broker was already holding, not "
+               "something that just happened. This page reloads itself "
+               "every few seconds.</p>")
+    out.append("<p><a href='/'>&larr; Back</a></p>")
+    return page("".join(out), refresh="5")
+
+
 def main_page(cfg, token, message=None, error=None):
     st = state()
     out = []
@@ -394,6 +512,7 @@ def main_page(cfg, token, message=None, error=None):
         drift = f" <span class=warn>· {st['ahead']} ahead of origin</span>"
     dirty = " <span class=warn>· uncommitted changes</span>" if st["dirty"] else ""
 
+    out.append(capture_card(Handler.tap))
     out.append("<div class=card><dl>"
                f"<dt>Branch</dt><dd>{html.escape(st['branch'])}{drift}{dirty}</dd>"
                f"<dt>Commit</dt><dd>{html.escape(st['commit'])}</dd>"
@@ -438,6 +557,9 @@ def main_page(cfg, token, message=None, error=None):
 class Handler(BaseHTTPRequestHandler):
     server_version = "BasilCaptureAdmin/1"
     cfg = {}
+    # Set once in main(). None when there is no mqtt section in config.yaml,
+    # or when paho isn't installed.
+    tap = None
     _lock = threading.Lock()
 
     def log_message(self, fmt, *args):
@@ -553,11 +675,16 @@ class Handler(BaseHTTPRequestHandler):
             # login screen.
             self._send_logo()
             return
-        if self.path.split("?")[0] != "/":
+        path = self.path.split("?")[0]
+        if path not in ("/", "/mqtt"):
             self._send(page("<div class=card>Not found</div>"), 404)
             return
         if not self._authorized(self._cookie_token()):
             self._send(login_page(), 401)
+            return
+        if path == "/mqtt":
+            # No git here on purpose: this one reloads every few seconds.
+            self._send(mqtt_page(self.tap, self._cookie_token()))
             return
         if self.path == "/?restarting=1":
             # Served by the process that is seconds from exiting; by the time
@@ -619,17 +746,25 @@ class Handler(BaseHTTPRequestHandler):
 
 def load_config(path):
     with open(path) as f:
-        cfg = (yaml.safe_load(f) or {}).get("web_admin") or {}
+        whole = yaml.safe_load(f) or {}
+    cfg = whole.get("web_admin") or {}
     token = str(cfg.get("token") or "")
     if len(token) < 8:
         sys.exit("web_admin.token must be set in config.yaml, 8+ characters. "
                  "Refusing to start without one - this page can change the "
                  "code the Pi runs.")
+    # The scanner's own broker settings, reused as-is: one place to change
+    # the password, and no chance of this page watching a different broker
+    # from the one the Pi talks to. `web_admin.mqtt: false` opts out.
+    mqtt_cfg = whole.get("mqtt") or {}
+    if not mqtt_cfg.get("host") or cfg.get("mqtt") is False:
+        mqtt_cfg = None
     return {
         "token": token,
         "host": cfg.get("host", "0.0.0.0"),
         "port": int(cfg.get("port", 8088)),
         "service": cfg.get("service", DEFAULT_SERVICE),
+        "mqtt": mqtt_cfg,
     }
 
 
@@ -640,6 +775,12 @@ def main():
     args = ap.parse_args()
 
     Handler.cfg = load_config(args.config)
+    if Handler.cfg["mqtt"] and MqttTap is not None:
+        Handler.tap = MqttTap(Handler.cfg["mqtt"])
+        Handler.tap.start()
+    elif Handler.cfg["mqtt"]:
+        print("paho-mqtt isn't installed, so the scanner panel is off",
+              file=sys.stderr)
     server = ThreadingHTTPServer((Handler.cfg["host"], Handler.cfg["port"]),
                                  Handler)
     print(f"Basil Capture admin on http://{Handler.cfg['host']}:"
@@ -650,6 +791,8 @@ def main():
         print("\nStopped.")
     finally:
         server.server_close()
+        if Handler.tap is not None:
+            Handler.tap.stop()
 
 
 if __name__ == "__main__":

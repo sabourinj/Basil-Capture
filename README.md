@@ -43,12 +43,13 @@ pi/                     Raspberry Pi capture service (Python)
     ssi_scanner.py      Zebra SSI-over-USB-CDC reader + host beeps
     grocy_client.py     Grocy REST client (verified vs Grocy 4.6.0)
     display.py          publishes status to MQTT
+    mqtt_tap.py         read-only MQTT listener for the web admin
   main.py               entrypoint / main loop
   config.example.yaml   copy to config.yaml and fill in
   requirements.txt
   setup.sh              installs deps, venv, input-group membership
   basil-capture.service systemd unit
-  web_admin.py          optional web GUI: branch switch + update
+  web_admin.py          optional web GUI: branch switch, update, MQTT view
   basil-capture-web.service  its systemd unit
 indicator/
   indicator-d1.yaml     ESPHome firmware for the SenseCAP Indicator D1
@@ -222,7 +223,23 @@ journalctl -u basil-capture -f     # watch logs
 Switching branches on the Pi to try a build means SSH, which is tedious from a
 phone. `pi/web_admin.py` is a small page that shows the current branch and
 commit and offers branch switch, update, restart, plus the tail of the
-service log. Python standard library only — no new dependencies.
+service log.
+
+It also watches the scanner over MQTT, so the page can say what the Pi is
+actually doing and not only what it is running: the current scan mode, the
+screen now showing, the last item, the offline queue, and whether the broker
+still believes the Pi is online. **Live MQTT log** is the running tail of
+every message on the `basil/capture/` topics, newest first, with retained
+ones marked — usually enough to see why a display is showing the wrong thing
+without attaching a broker client of your own.
+
+It reuses the `mqtt:` section the scanner already uses, under its own client
+id (`-web`), and only ever subscribes: it publishes nothing, announces
+nothing and sets no Last Will, so it can never be mistaken for the scanner.
+The log is in memory, so restarting the web server clears it. Set
+`web_admin.mqtt: false` to leave the broker alone entirely; with no `mqtt:`
+section the panel just says so. Nothing else here needs anything beyond the
+Python standard library.
 
 It asks GitHub what is new every time the page loads — throttled to once
 every 30 seconds, so the reloads that follow an action are free — and says
