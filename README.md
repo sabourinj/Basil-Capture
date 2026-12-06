@@ -278,7 +278,9 @@ journalctl -u basil-capture -f     # watch logs
 #### Optional: the web admin
 
 Switching branches on the Pi to try a build means SSH, which is tedious from a
-phone. `pi/web_admin.py` is a small page in three parts. **Branch Control** holds
+phone. `pi/web_admin.py` is a small page in three parts, in the same app palette as
+the displays — so the thing on the shelf and the thing on your phone look like
+one product. **Branch Control** holds
 the branch, commit and path alongside the two things that change them —
 switch and update — because the details read as status rather than as the
 thing you were about to act on when they sat in a box of their own.

@@ -300,22 +300,22 @@ ACTIONS = {
 STYLE = """
 :root { color-scheme: dark; }
 body { margin:0; padding:1.5rem; font:16px/1.5 system-ui,sans-serif;
-       background:#5A3A4E; color:#fff; }
+       background:#5D3A50; color:#fff; }
 main { max-width:40rem; margin:0 auto; }
 /* A card's own title: smaller and quieter than the page's, because it
    names a group of controls rather than the page. */
 h2 { font-size:.95rem; font-weight:600; letter-spacing:.03em;
-     text-transform:uppercase; color:#C9B8C4; margin:0 0 .75rem; }
+     text-transform:uppercase; color:#D3D3D3; margin:0 0 .75rem; }
 h1 { font-size:1.5rem; margin:0 0 1rem; display:flex; align-items:center;\n     gap:.6rem; }\n.logo { height:2.5rem; width:auto; }
-.card { background:#3A2130; border-radius:12px; padding:1rem 1.25rem;
+.card { background:#422939; border-radius:12px; padding:1rem 1.25rem;
         margin-bottom:1rem; }
 dl { display:grid; grid-template-columns:auto 1fr; gap:.25rem 1rem; margin:0; }
-dt { color:#C9B8C4; } dd { margin:0; word-break:break-word; }
+dt { color:#D3D3D3; } dd { margin:0; word-break:break-word; }
 button, select { font:inherit; padding:.6rem 1rem; border-radius:999px;
                  border:0; }
-button { background:#fff; color:#3A2130; font-weight:600; cursor:pointer; }
+button { background:#fff; color:#5D3A50; font-weight:600; cursor:pointer; }
 button.secondary { background:#8E6C88; color:#fff; }
-select { flex:1 1 12rem; min-width:0; background:#5A3A4E; color:#fff; }
+select { flex:1 1 12rem; min-width:0; background:#5D3A50; color:#fff; }
 /* Inline so the three action buttons sit in a row; the branch picker is a
    card of its own, so it gets the dropdown and its button on one line, and
    wraps them on a narrow phone rather than overflowing. */
@@ -330,19 +330,23 @@ form.picker { display:flex; gap:.5rem; align-items:center; flex-wrap:wrap;
 /* An outcome is a sentence, not a terminal dump: no inner pre box, but
    pre-wrap so git's own line breaks survive. */
 .msg, .err { white-space:pre-wrap; }
-.msg { background:#6FB06B; color:#13240f; }
-.err { background:#C0392B; color:#fff; }
-.warn { color:#C98A2C; }
-.hint { color:#C9B8C4; font-size:14px; margin:-.5rem 0 1rem; }
-pre { background:#2a1824; padding:.75rem; border-radius:8px; overflow:auto;
+/* The app's two pale fills, with the app's DARKER purple as ink rather than
+   DeepPurple. The displays use DeepPurple on these, but their error title is
+   large type where 4.46:1 is fine; this banner is a 16px sentence, where the
+   bar is 4.5 and 4.46 misses it. Same pairing, the other end of it. */
+.msg { background:#A5D6A7; color:#422939; }
+.err { background:#EF9A9A; color:#422939; }
+.warn { color:#FFCC80; }
+.hint { color:#D3D3D3; font-size:14px; margin:-.5rem 0 1rem; }
+pre { background:#32202D; padding:.75rem; border-radius:8px; overflow:auto;
       font-size:12px; max-height:18rem; }
 /* flex:1 so it shares the login card's row with the Unlock button rather
    than pushing it onto a line of its own. */
 a { color:#fff; }
 .log { font-size:12px; font-family:ui-monospace,monospace; }
-.ev { padding:.4rem 0; border-top:1px solid #5A3A4E; }
+.ev { padding:.4rem 0; border-top:1px solid #5D3A50; }
 .ev:first-child { border-top:0; padding-top:0; }
-.evhead { color:#C9B8C4; }
+.evhead { color:#D3D3D3; }
 /* break-all, not break-word: a payload is one long JSON token with no
    spaces to break at, and it must not push the page sideways. */
 .evbody { word-break:break-all; margin-top:.1rem; }
@@ -354,8 +358,8 @@ input[type=password] { font:inherit; padding:.6rem; border-radius:8px;
    rendered messages, and neither is worth paying for on a page you opened
    to press a button. */
 .tabs { display:flex; gap:.5rem; flex-wrap:wrap; }
-.tab { background:#5A3A4E; color:#fff; font-weight:600; }
-.tab[aria-expanded=true] { background:#fff; color:#3A2130; }
+.tab { background:#5D3A50; color:#fff; font-weight:600; }
+.tab[aria-expanded=true] { background:#fff; color:#5D3A50; }
 .panel { margin-top:1rem; }
 .panel[hidden] { display:none; }
 .panel pre { margin:0; max-height:22rem; }
