@@ -43,18 +43,12 @@ script:
                               id(btn_mode_2), id(btn_mode_3)};
           lv_obj_t* labels[] = {id(lbl_mode_0), id(lbl_mode_1),
                                 id(lbl_mode_2), id(lbl_mode_3)};
-          // The hint takes the name's color rather than staying dim: dim
-          // lavender is unreadable on Inventory's white fill, and size alone
-          // carries the hierarchy well enough.
-          lv_obj_t* hints[] = {id(lbl_hint_0), id(lbl_hint_1),
-                               id(lbl_hint_2), id(lbl_hint_3)};
           for (int s = 0; s < 4; s++) {
             bool on = (s == i);
             lv_obj_set_style_bg_color(rows[s], lv_color_hex(fills[s]), 0);
             lv_obj_set_style_bg_opa(rows[s], on ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
-            uint32_t fg = on ? fgs[s] : ${color_text_dim};
-            lv_obj_set_style_text_color(labels[s], lv_color_hex(fg), 0);
-            lv_obj_set_style_text_color(hints[s], lv_color_hex(fg), 0);
+            lv_obj_set_style_text_color(
+                labels[s], lv_color_hex(on ? fgs[s] : ${color_text_dim}), 0);
           }
 
           // The pill on the idle screen is the chosen row, moved. Consume
@@ -83,10 +77,10 @@ script:
 lvgl:
   pages:
     # --- Scan mode page -------------------------------------------------------
-    # What the pill on the idle screen opens. Four rows, one per mode, each
-    # with the one line of explanation there was never room for in a 100 px
-    # segment: "Opened" and "Discard" are not self-evident, and this is the
-    # only place on this screen that can say what they do.
+    # What the pill on the idle screen opens. Four rows, one per mode, named
+    # and nothing more - the whole row is the target, and at this size the
+    # name can be set in the body font rather than the 16 px the bar had to
+    # use.
     #
     # There is no Cancel. Tapping the highlighted row re-picks the mode that
     # is already in force and closes, Done closes without touching it, and
@@ -172,16 +166,8 @@ lvgl:
                         id: lbl_mode_0
                         text: "Consume"
                         align: CENTER
-                        y: ${mode_name_dy}
                         text_color: ${color_text_dim}
-                        text_font: ${font_pill}
-                    - label:
-                        id: lbl_hint_0
-                        text: "takes one off the shelf"
-                        align: CENTER
-                        y: ${mode_hint_dy}
-                        text_color: ${color_text_dim}
-                        text_font: ${font_mode}
+                        text_font: ${font_row}
               - button:
                   id: btn_mode_1
                   width: 100%
@@ -206,16 +192,8 @@ lvgl:
                         id: lbl_mode_1
                         text: "Opened"
                         align: CENTER
-                        y: ${mode_name_dy}
                         text_color: ${color_text_dim}
-                        text_font: ${font_pill}
-                    - label:
-                        id: lbl_hint_1
-                        text: "marks it open, consumes nothing"
-                        align: CENTER
-                        y: ${mode_hint_dy}
-                        text_color: ${color_text_dim}
-                        text_font: ${font_mode}
+                        text_font: ${font_row}
               - button:
                   id: btn_mode_2
                   width: 100%
@@ -240,16 +218,8 @@ lvgl:
                         id: lbl_mode_2
                         text: "Discard"
                         align: CENTER
-                        y: ${mode_name_dy}
                         text_color: ${color_text_dim}
-                        text_font: ${font_pill}
-                    - label:
-                        id: lbl_hint_2
-                        text: "thrown out, not used"
-                        align: CENTER
-                        y: ${mode_hint_dy}
-                        text_color: ${color_text_dim}
-                        text_font: ${font_mode}
+                        text_font: ${font_row}
               - button:
                   id: btn_mode_3
                   width: 100%
@@ -274,16 +244,8 @@ lvgl:
                         id: lbl_mode_3
                         text: "Inventory"
                         align: CENTER
-                        y: ${mode_name_dy}
                         text_color: ${color_text_dim}
-                        text_font: ${font_pill}
-                    - label:
-                        id: lbl_hint_3
-                        text: "looks it up, books nothing"
-                        align: CENTER
-                        y: ${mode_hint_dy}
-                        text_color: ${color_text_dim}
-                        text_font: ${font_mode}
+                        text_font: ${font_row}
         - button:
             id: btn_mode_done
             align: BOTTOM_MID

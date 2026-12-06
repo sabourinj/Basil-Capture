@@ -101,16 +101,14 @@ substitutions:
   mode_caret_x: "-14"
 
   # The page. Four rows below the 72 px banner: 4x66 + 3x10 leaves the stack
-  # ending at y 378, and Done owns 410-462 below it. Each row carries a name
-  # and a line of explanation, stacked around the row's center - the two dy
-  # values are half a line either side of it.
+  # ending at y 378, and Done owns 410-462 below it. The rows are deliberately
+  # taller than the name needs: the whole row is the tap target, and 66 px is
+  # what makes it one a thumb cannot miss.
   mode_col_y: "84"
   mode_col_w: "400"
   mode_row_h: "66"
   mode_row_r: "33"
   mode_pad_row: "10"
-  mode_name_dy: "-11"
-  mode_hint_dy: "13"
   mode_done_h: "52"
   mode_done_r: "26"
   mode_done_y: "-18"
@@ -146,7 +144,8 @@ substitutions:
   font_label: montserrat_20     # section labels, Recent rows, stock numeral
   font_footer: montserrat_20    # the footer line
   font_mode: montserrat_16      # a mode's one-line explanation
-  font_pill: montserrat_20      # a mode's name, on the pill and on its row
+  font_pill: montserrat_20      # a mode's name, on the pill
+  font_row: montserrat_28       # a mode's name, on its row of the mode page
   font_value: montserrat_28     # a setting's current value
   font_done: montserrat_28      # the Done buttons
   font_repeat: font_bold_28     # the +1 button

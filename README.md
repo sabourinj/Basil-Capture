@@ -143,11 +143,9 @@ display says *No label printer* rather than failing quietly.
 The reTerminal has the width to put all four in the open: three segments in one
 bar, with Inventory in a pill beside it. The same layout on the Indicator meant
 four 100 px targets under the reticle with 16 px type, so that screen shows one
-wide pill with the mode now in force, and tapping it opens a page of the four —
-each with the line of explanation there was never room for, since *Opened* and
-*Discard* are not self-evident. One extra tap to change mode, which is the
-right way round: scanning has to be no-touch, changing mode happens once when
-you walk up to the shelf.
+wide pill with the mode now in force, and tapping it opens a page of the four.
+One extra tap to change mode, which is the right way round: scanning has to be
+no-touch, changing mode happens once when you walk up to the shelf.
 
 The mode is retained on MQTT, so both displays and the Pi always agree. It is
 sticky while you work, but it resets to Consume when the screen times out and
