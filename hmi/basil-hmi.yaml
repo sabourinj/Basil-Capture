@@ -26,7 +26,13 @@
 #   - the state globals and the status text_sensors they feed
 #   - esphome: on_boot, wifi:, ota:, captive_portal:, image:
 #   - all of script:, refresh_screen included
-#   - all of lvgl: pages - every widget on every screen
+#   - all of lvgl: pages - every widget on every screen, with ONE exception:
+#     the scan-mode picker, which is the one place the two screens genuinely
+#     disagree. The reTerminal shows all four modes at once and 480 px cannot,
+#     so each device brings mode-control-${device}.yaml (its markup, as one
+#     widget of main_page) and mode-${device}.yaml (the script that paints it,
+#     and on the Indicator the page it opens). They agree on the id
+#     `mode_area`, which is all refresh_screen needs to know.
 #
 # hardware-indicator.yaml / hardware-reterminal.yaml own everything that is a
 # fact about the board:
@@ -73,6 +79,9 @@ packages:
   # two boards. `device` has no default on purpose: leaving it out should fail
   # the build rather than quietly flash the wrong board's pin map.
   hardware: !include hardware-${device}.yaml
+  # The scan-mode picker's script, and on the Indicator the page it opens.
+  # Split out for the same reason as the rest: see mode-${device}.yaml.
+  mode: !include mode-${device}.yaml
 substitutions:
   # --- Defaults every device inherits ----------------------------------------
   # After power-on, how long to show "Starting Up" while waiting for the Pi's
@@ -153,6 +162,13 @@ esphome:
   on_boot:
     priority: -100
     then:
+      # Say which page we start on rather than trusting the order of the list.
+      # A page that arrives from a package - mode_page, on the Indicator - is
+      # merged in AHEAD of the ones written below, and LVGL shows whichever is
+      # first. This runs at the end of setup, before the first frame is
+      # flushed, so nothing of the wrong page ever reaches the glass. On the
+      # reTerminal, where main_page is first anyway, it costs nothing.
+      - lvgl.page.show: main_page
       - delay: 500ms
       - lambda: 'ESP_LOGI("basil", "Booted - waiting for first status message");'
       - script.execute: refresh_screen
@@ -523,11 +539,11 @@ script:
             show(id(btn_settings), settings);
             // Recent rides with the gear: both are idle-only.
             show(id(btn_recent), settings);
-            // The mode selector (at the bottom of the screen, not up here) is
-            // offered exactly when Settings is: on idle. So is Inventory,
-            // which sits beside it as a pill of its own.
-            show(id(mode_bar), settings);
-            show(id(btn_inventory), settings);
+            // The mode picker (at the bottom of the screen, not up here) is
+            // offered exactly when Settings is: on idle. What mode_area holds
+            // differs per screen - a bar of four on the reTerminal, one pill
+            // on the Indicator - but either way it is one thing to show.
+            show(id(mode_area), settings);
             show(id(btn_undo), undo);
             show(id(btn_list), list);
             show(id(btn_repeat), repeat);
@@ -818,46 +834,15 @@ script:
           if (any) lv_obj_add_flag(id(lbl_hist_empty), LV_OBJ_FLAG_HIDDEN);
           else     lv_obj_clear_flag(id(lbl_hist_empty), LV_OBJ_FLAG_HIDDEN);
 
-  # Repaint the mode pill from scan_mode_idx. Called after a tap and after a
-  # retained value arrives from the broker, so the two can't drift apart.
-  - id: sync_mode_widget
-    then:
-      - lambda: |-
-          int i = id(scan_mode_idx);
-          if (i < 0 || i > 3) i = 0;
+  # sync_mode_widget - the script that paints the picker - is not here: it
+  # lives in mode-${device}.yaml, because each screen gives it different
+  # widgets to paint. Everything else about scan mode IS here: the global, the
+  # topic, the handler that follows the broker, and the reset to Consume when
+  # the screen sleeps are all written once.
 
-          // One segment is filled at a time; the rest sink into the bar.
-          // Consume's fill is the body purple - a tonal lift off the bar and
-          // nothing more, because it is what a scan does anyway and a loud
-          // chip would be shouting the expected. Opened and Discard carry
-          // the colors their result screens use: those change the outcome,
-          // so they are meant to catch the eye from across the kitchen.
-          static const uint32_t fills[] = {
-            ${color_bg}, ${color_scanning}, ${color_error}};
-          static const uint32_t fgs[] = {
-            ${color_text}, ${color_text}, ${color_text}};
-          lv_obj_t* segs[] = {id(btn_mode_0), id(btn_mode_1), id(btn_mode_2)};
-          lv_obj_t* labels[] = {id(lbl_mode_0), id(lbl_mode_1), id(lbl_mode_2)};
-          for (int s = 0; s < 3; s++) {
-            bool on = (s == i);
-            lv_obj_set_style_bg_color(segs[s], lv_color_hex(fills[s]), 0);
-            lv_obj_set_style_bg_opa(segs[s], on ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
-            lv_obj_set_style_text_color(
-                labels[s], lv_color_hex(on ? fgs[s] : ${color_text_dim}), 0);
-          }
 
-          // Inventory is its own pill: it books nothing, so it is not one of
-          // the three and never shares their highlight.
-          bool inv = (i == 3);
-          lv_obj_set_style_bg_color(
-              id(btn_inventory),
-              lv_color_hex(inv ? ${color_text} : ${color_bg_dark}), 0);
-          lv_obj_set_style_text_color(
-              id(lbl_inventory),
-              lv_color_hex(inv ? ${color_badge_text} : ${color_text_dim}), 0);
-
-  # Leave the Settings or Recent page after 30 s without touching anything, so
-  # neither can be left up on the shelf.
+  # Leave the Settings, Recent or Scan mode page after 30 s without touching
+  # anything, so none of them can be left up on the shelf.
   - id: settings_autoclose
     mode: restart
     then:
@@ -1188,136 +1173,20 @@ lvgl:
                   bg_opa: COVER
                   border_width: 0
                   pad_all: 0
-              # Scan mode, idle only. Three segments in one bar - what a
-              # scan DOES to stock - with Consume the primary one: it is the
-              # only segment filled in plain white, and the two that change
-              # the outcome carry their own colors when chosen.
-              # At the bottom of the screen, where the Basil app keeps it, and
-              # a thumb reaches it without covering the reticle. It sits in the
-              # footer's slot (y 1172-1248, reticle ends at 890): the footer
+              # The scan-mode picker. This is the one screen element the two
+              # displays do NOT share: the reTerminal lays all four modes out
+              # in a bar, and 480 px has no room for that, so the Indicator
+              # shows one pill that opens a page. Each device brings its own
+              # markup in mode-control-${device}.yaml, and the script that
+              # paints it in mode-${device}.yaml.
+              #
+              # What they agree on is the id: whatever is in there is called
+              # `mode_area`, it sits in the footer's slot, and refresh_screen
+              # shows it on idle and hides it on everything else. The footer
               # only has text to show when the Pi or the broker is away, and
-              # the selector is hidden in both of those states.
-              # The bar spans x 20-560; Inventory sits apart at x 580-780,
-              # because it books nothing at all and belongs to a different
-              # question than the other three.
-              - obj:
-                  id: mode_bar
-                  hidden: true
-                  align: BOTTOM_MID
-                  x: ${mode_bar_x}
-                  y: ${footer_dy}
-                  width: ${mode_bar_w}
-                  height: ${mode_bar_h}
-                  radius: ${mode_bar_r}
-                  bg_color: ${color_bg_dark}
-                  bg_opa: COVER
-                  border_width: 0
-                  pad_all: 0
-                  scrollable: false
-                  widgets:
-                    - button:
-                        id: btn_mode_0
-                        align: LEFT_MID
-                        width: ${mode_seg_w}
-                        height: ${mode_bar_h}
-                        radius: ${mode_bar_r}
-                        bg_color: ${color_text}
-                        bg_opa: TRANSP
-                        border_width: 0
-                        shadow_width: 0
-                        on_click:
-                          then:
-                            - lambda: 'id(scan_mode_idx) = 0;'
-                            - script.execute: sync_mode_widget
-                            - mqtt.publish:
-                                topic: ${scan_mode_topic}
-                                payload: "consume"
-                                retain: true
-                        widgets:
-                          - label:
-                              id: lbl_mode_0
-                              text: "Consume"
-                              align: CENTER
-                              text_color: ${color_text_dim}
-                              text_font: ${font_mode}
-                    - button:
-                        id: btn_mode_1
-                        align: CENTER
-                        width: ${mode_seg_w}
-                        height: ${mode_bar_h}
-                        radius: ${mode_bar_r}
-                        bg_color: ${color_text}
-                        bg_opa: TRANSP
-                        border_width: 0
-                        shadow_width: 0
-                        on_click:
-                          then:
-                            - lambda: 'id(scan_mode_idx) = 1;'
-                            - script.execute: sync_mode_widget
-                            - mqtt.publish:
-                                topic: ${scan_mode_topic}
-                                payload: "opened"
-                                retain: true
-                        widgets:
-                          - label:
-                              id: lbl_mode_1
-                              text: "Opened"
-                              align: CENTER
-                              text_color: ${color_text_dim}
-                              text_font: ${font_mode}
-                    - button:
-                        id: btn_mode_2
-                        align: RIGHT_MID
-                        width: ${mode_seg_w}
-                        height: ${mode_bar_h}
-                        radius: ${mode_bar_r}
-                        bg_color: ${color_text}
-                        bg_opa: TRANSP
-                        border_width: 0
-                        shadow_width: 0
-                        on_click:
-                          then:
-                            - lambda: 'id(scan_mode_idx) = 2;'
-                            - script.execute: sync_mode_widget
-                            - mqtt.publish:
-                                topic: ${scan_mode_topic}
-                                payload: "discard"
-                                retain: true
-                        widgets:
-                          - label:
-                              id: lbl_mode_2
-                              text: "Discard"
-                              align: CENTER
-                              text_color: ${color_text_dim}
-                              text_font: ${font_mode}
-              - button:
-                  id: btn_inventory
-                  hidden: true
-                  align: BOTTOM_MID
-                  x: ${inventory_x}
-                  y: ${footer_dy}
-                  width: ${inventory_w}
-                  height: ${mode_bar_h}
-                  radius: ${mode_bar_r}
-                  bg_color: ${color_bg_dark}
-                  bg_opa: COVER
-                  border_width: 0
-                  shadow_width: 0
-                  on_click:
-                    then:
-                      - lambda: 'id(scan_mode_idx) = 3;'
-                      - script.execute: sync_mode_widget
-                      - mqtt.publish:
-                          topic: ${scan_mode_topic}
-                          payload: "inventory"
-                          retain: true
-                  widgets:
-                    - label:
-                        id: lbl_inventory
-                        text: "Inventory"
-                        align: CENTER
-                        text_color: ${color_text_dim}
-                        text_font: ${font_mode}
+              # the picker is hidden in both of those states, so the two can
+              # share the slot.
+              - !include mode-control-${device}.yaml
               - label:
                   id: lbl_footer
                   text: "connecting..."

@@ -1,0 +1,79 @@
+# =============================================================================
+# Scan-mode picker - SenseCAP Indicator D1 (480x480)
+# =============================================================================
+# Included by basil-hmi.yaml as one widget of main_page. The two screens pick
+# a scan mode differently, so each brings its own markup, and
+# mode-control-reterminal.yaml is the other one.
+#
+# The contract with the shared file is one id: `mode_area`, which
+# refresh_screen shows on idle and hides on everything else. The ids inside it
+# belong to this device's sync_mode_widget, in mode-indicator.yaml.
+#
+# Why this screen differs. The reTerminal lays all four modes out in the open:
+# a three-segment bar plus Inventory beside it. That needs about 740 px and
+# this panel has 480, so the same layout here meant 100 px segments with
+# 16 px type - four small targets in the footer's slot, under the reticle,
+# where a thumb covers two of them at once.
+#
+# So the modes move to a page of their own (mode-indicator.yaml) and what
+# stays on the idle screen is one wide pill showing the mode now in force.
+# Tapping it opens the page. That trades one tap for legibility, which is the
+# right way round: scanning has to be no-touch, but changing mode is something
+# you do once when you walk up to the shelf.
+# =============================================================================
+
+obj:
+  id: mode_area
+  hidden: true
+  # A transparent strip across the footer's slot, so the shared refresh_screen
+  # has a single thing to show and hide - the same job mode_area does on the
+  # reTerminal, where it holds four widgets instead of one.
+  align: BOTTOM_MID
+  y: ${footer_dy}
+  width: 100%
+  height: ${mode_bar_h}
+  bg_opa: TRANSP
+  border_width: 0
+  pad_all: 0
+  scrollable: false
+  widgets:
+    # The whole pill is the target: 240x48 against the four 100x48 segments
+    # this replaces. Its fill and its text are painted by sync_mode_widget,
+    # never set here, so the pill and the page can't drift apart.
+    - button:
+        id: btn_mode_open
+        align: BOTTOM_MID
+        x: 0
+        y: "0"
+        width: ${mode_pill_w}
+        height: ${mode_bar_h}
+        radius: ${mode_bar_r}
+        bg_color: ${color_bg_dark}
+        bg_opa: COVER
+        border_width: 0
+        shadow_width: 0
+        on_click:
+          then:
+            # Paint the page before it is on the glass, so the current mode is
+            # already highlighted when it appears.
+            - script.execute: sync_mode_widget
+            - lvgl.page.show: mode_page
+            # Same 30 s as Settings and Recent: the page can't be left up.
+            - script.execute: settings_autoclose
+        widgets:
+          # Nudged left by half the chevron so the name still reads centered.
+          - label:
+              id: lbl_mode_open
+              text: "Consume"
+              align: CENTER
+              x: ${mode_pill_label_x}
+              text_color: ${color_text}
+              text_font: ${font_pill}
+          # chevron up: the page opens over the screen above this pill.
+          - label:
+              id: lbl_mode_caret
+              text: "\U0000e5ce"
+              align: RIGHT_MID
+              x: ${mode_caret_x}
+              text_color: ${color_text_dim}
+              text_font: font_icons

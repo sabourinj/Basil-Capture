@@ -100,7 +100,12 @@ substitutions:
   # Countdown bar under the banner.
   countdown_h: "10"
 
-  # Scan-mode selector, and Inventory sitting apart from it.
+  # Scan-mode picker. Unlike everything else in this profile, these are read
+  # by this screen's OWN mode-control-reterminal.yaml and not by the shared
+  # layout: this panel has the room to lay all four modes out at once and
+  # the Indicator does not, so each brings its own markup. Still tuned here,
+  # with the rest of the numbers. Three segments in one bar, and Inventory
+  # sitting apart from it.
   mode_bar_w: "540"
   mode_bar_h: "76"
   mode_bar_r: "38"

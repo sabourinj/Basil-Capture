@@ -55,6 +55,10 @@ hmi/                    the displays' firmware - one config, two boards
   basil-hmi.yaml        everything both displays do: MQTT, state, every screen
   hardware-indicator.yaml   SenseCAP Indicator D1: its board and its sizes
   hardware-reterminal.yaml  reTerminal D1001: its board and its sizes
+  mode-control-indicator.yaml    the scan-mode pill on the idle screen
+  mode-control-reterminal.yaml   the scan-mode bar on the idle screen
+  mode-indicator.yaml            paints them, and the page the pill opens
+  mode-reterminal.yaml           paints them
   basil-capture-indicator.yaml   dashboard stub (picks indicator)
   basil-capture-reterminal.yaml  dashboard stub (picks reterminal)
   secrets.example.yaml  wifi + mqtt secrets template
@@ -114,8 +118,8 @@ you'd rather define the entities yourself.
 
 ### Scan modes
 
-A segmented bar at the bottom of the idle screen sets what a scan does, and the
-Pi reads it fresh for every scan:
+The bottom of the idle screen sets what a scan does, and the Pi reads it fresh
+for every scan:
 
 | Mode | What a scan does | Screen |
 |------|------------------|--------|
@@ -123,17 +127,27 @@ Pi reads it fresh for every scan:
 | Opened | marks stock opened in Grocy, consuming nothing | lavender |
 | Discard | consumes it flagged spoiled: thrown out, not used | red |
 
-Consume's chip is deliberately quiet — a tonal lift off the bar in the body
-purple — because it is what a scan does anyway. The other two carry the colour
-their result screen uses: they change the outcome, so they are meant to be
-noticed.
+Consume's chip is deliberately quiet — a tonal lift off the dark trough behind
+it, in the body purple — because it is what a scan does anyway. The other two
+carry the colour their result screen uses: they change the outcome, so they are
+meant to be noticed.
 
-**Inventory** sits apart from those three, in its own pill, because it books
+**Inventory** sits apart from those three because it books
 nothing at all: a scan looks the product up and shows what it is and how many
 are in stock, and offers two buttons — add to the shopping list, or print its
 label. Printing goes through Grocy's own label printer, so Grocy needs
 `FEATURE_FLAG_LABELPRINTER` and a `LABEL_PRINTER_WEBHOOK`; without them the
 display says *No label printer* rather than failing quietly.
+
+**The two screens offer these differently**, and it is the only place they do.
+The reTerminal has the width to put all four in the open: three segments in one
+bar, with Inventory in a pill beside it. The same layout on the Indicator meant
+four 100 px targets under the reticle with 16 px type, so that screen shows one
+wide pill with the mode now in force, and tapping it opens a page of the four —
+each with the line of explanation there was never room for, since *Opened* and
+*Discard* are not self-evident. One extra tap to change mode, which is the
+right way round: scanning has to be no-touch, changing mode happens once when
+you walk up to the shelf.
 
 The mode is retained on MQTT, so both displays and the Pi always agree. It is
 sticky while you work, but it resets to Consume when the screen times out and
@@ -339,6 +353,16 @@ the fonts at that panel's sizes — and that board's **size profile**, which is
 every width, height, offset, radius and font slot the shared layout reads as a
 `${substitution}`. Both files define the same names at their own values, so
 the Indicator's screens stay 480x480 and the reTerminal's stay 800x1280.
+
+`mode-control-${device}.yaml` and `mode-${device}.yaml` are the one exception
+to all of the above: the scan-mode picker, which the two screens genuinely do
+differently (above). The first is the markup, pulled into `main_page` as a
+single widget; the second is a package holding the script that paints it, and
+on the Indicator the page that pill opens. They agree on one id, `mode_area` —
+the thing `refresh_screen` shows on idle and hides on everything else — so the
+shared file never needs to know which screen it is driving. Everything else
+about scan mode is still written once: the global, the topic, the handler that
+follows the broker, and the reset to Consume when the screen sleeps.
 
 The size profile is the honest cost of one file. Rewriting the layout in
 percentages so it "just scales" would have thrown away a week of tuning both

@@ -1,0 +1,52 @@
+# =============================================================================
+# Scan-mode behaviour - reTerminal D1001
+# =============================================================================
+# A package, pulled in by basil-hmi.yaml as mode-${device}.yaml. It holds the
+# half of the mode picker that is code rather than layout: the one script that
+# paints whatever mode-control-reterminal.yaml put on the screen.
+#
+# It lives out here, and not in the shared file, because the two screens have
+# different widgets to paint - this one has four controls in the open, the
+# Indicator has a pill and a page. Everything else about scan mode is still
+# shared: the global, the MQTT topic, the handlers, and the reset to Consume
+# when the screen sleeps are all in basil-hmi.yaml and written once.
+# =============================================================================
+
+script:
+  # Repaint the mode pill from scan_mode_idx. Called after a tap and after a
+  # retained value arrives from the broker, so the two can't drift apart.
+  - id: sync_mode_widget
+    then:
+      - lambda: |-
+          int i = id(scan_mode_idx);
+          if (i < 0 || i > 3) i = 0;
+
+          // One segment is filled at a time; the rest sink into the bar.
+          // Consume's fill is the body purple - a tonal lift off the bar and
+          // nothing more, because it is what a scan does anyway and a loud
+          // chip would be shouting the expected. Opened and Discard carry
+          // the colors their result screens use: those change the outcome,
+          // so they are meant to catch the eye from across the kitchen.
+          static const uint32_t fills[] = {
+            ${color_bg}, ${color_scanning}, ${color_error}};
+          static const uint32_t fgs[] = {
+            ${color_text}, ${color_text}, ${color_text}};
+          lv_obj_t* segs[] = {id(btn_mode_0), id(btn_mode_1), id(btn_mode_2)};
+          lv_obj_t* labels[] = {id(lbl_mode_0), id(lbl_mode_1), id(lbl_mode_2)};
+          for (int s = 0; s < 3; s++) {
+            bool on = (s == i);
+            lv_obj_set_style_bg_color(segs[s], lv_color_hex(fills[s]), 0);
+            lv_obj_set_style_bg_opa(segs[s], on ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+            lv_obj_set_style_text_color(
+                labels[s], lv_color_hex(on ? fgs[s] : ${color_text_dim}), 0);
+          }
+
+          // Inventory is its own pill: it books nothing, so it is not one of
+          // the three and never shares their highlight.
+          bool inv = (i == 3);
+          lv_obj_set_style_bg_color(
+              id(btn_inventory),
+              lv_color_hex(inv ? ${color_text} : ${color_bg_dark}), 0);
+          lv_obj_set_style_text_color(
+              id(lbl_inventory),
+              lv_color_hex(inv ? ${color_badge_text} : ${color_text_dim}), 0);

@@ -1,0 +1,153 @@
+# =============================================================================
+# Scan-mode picker - reTerminal D1001 (800x1280)
+# =============================================================================
+# Included by basil-hmi.yaml as one widget of main_page. The two screens pick
+# a scan mode differently - 480 px has no room for a four-up bar - so each
+# brings its own markup, and mode-control-indicator.yaml is the other one.
+#
+# The contract with the shared file is one id: `mode_area`, which
+# refresh_screen shows on idle and hides on everything else. The ids inside it
+# belong to this device's sync_mode_widget, in mode-reterminal.yaml.
+#
+# This screen has the room, so all four modes stay in the open: three segments
+# in one bar - what a scan DOES to stock - with Consume the primary one. It is
+# the only segment filled in plain white, and the two that change the outcome
+# carry their own colors when chosen. The bar sits at the bottom, where the
+# Basil app keeps it, in the footer's slot: the footer only has text to show
+# when the Pi or the broker is away, and the picker is hidden in both of those
+# states. Inventory sits apart from the bar because it books nothing at all
+# and belongs to a different question than the other three.
+# =============================================================================
+
+obj:
+  id: mode_area
+  hidden: true
+  # A transparent strip across the footer's slot. It exists only so the shared
+  # refresh_screen has a single thing to show and hide: full width and bottom
+  # aligned, so a child centered in here lands exactly where it landed when
+  # these two were siblings on bg_panel.
+  align: BOTTOM_MID
+  y: ${footer_dy}
+  width: 100%
+  height: ${mode_bar_h}
+  bg_opa: TRANSP
+  border_width: 0
+  pad_all: 0
+  scrollable: false
+  widgets:
+    - obj:
+        id: mode_bar
+        align: BOTTOM_MID
+        x: ${mode_bar_x}
+        y: "0"
+        width: ${mode_bar_w}
+        height: ${mode_bar_h}
+        radius: ${mode_bar_r}
+        bg_color: ${color_bg_dark}
+        bg_opa: COVER
+        border_width: 0
+        pad_all: 0
+        scrollable: false
+        widgets:
+          - button:
+              id: btn_mode_0
+              align: LEFT_MID
+              width: ${mode_seg_w}
+              height: ${mode_bar_h}
+              radius: ${mode_bar_r}
+              bg_color: ${color_text}
+              bg_opa: TRANSP
+              border_width: 0
+              shadow_width: 0
+              on_click:
+                then:
+                  - lambda: 'id(scan_mode_idx) = 0;'
+                  - script.execute: sync_mode_widget
+                  - mqtt.publish:
+                      topic: ${scan_mode_topic}
+                      payload: "consume"
+                      retain: true
+              widgets:
+                - label:
+                    id: lbl_mode_0
+                    text: "Consume"
+                    align: CENTER
+                    text_color: ${color_text_dim}
+                    text_font: ${font_mode}
+          - button:
+              id: btn_mode_1
+              align: CENTER
+              width: ${mode_seg_w}
+              height: ${mode_bar_h}
+              radius: ${mode_bar_r}
+              bg_color: ${color_text}
+              bg_opa: TRANSP
+              border_width: 0
+              shadow_width: 0
+              on_click:
+                then:
+                  - lambda: 'id(scan_mode_idx) = 1;'
+                  - script.execute: sync_mode_widget
+                  - mqtt.publish:
+                      topic: ${scan_mode_topic}
+                      payload: "opened"
+                      retain: true
+              widgets:
+                - label:
+                    id: lbl_mode_1
+                    text: "Opened"
+                    align: CENTER
+                    text_color: ${color_text_dim}
+                    text_font: ${font_mode}
+          - button:
+              id: btn_mode_2
+              align: RIGHT_MID
+              width: ${mode_seg_w}
+              height: ${mode_bar_h}
+              radius: ${mode_bar_r}
+              bg_color: ${color_text}
+              bg_opa: TRANSP
+              border_width: 0
+              shadow_width: 0
+              on_click:
+                then:
+                  - lambda: 'id(scan_mode_idx) = 2;'
+                  - script.execute: sync_mode_widget
+                  - mqtt.publish:
+                      topic: ${scan_mode_topic}
+                      payload: "discard"
+                      retain: true
+              widgets:
+                - label:
+                    id: lbl_mode_2
+                    text: "Discard"
+                    align: CENTER
+                    text_color: ${color_text_dim}
+                    text_font: ${font_mode}
+    - button:
+        id: btn_inventory
+        align: BOTTOM_MID
+        x: ${inventory_x}
+        y: "0"
+        width: ${inventory_w}
+        height: ${mode_bar_h}
+        radius: ${mode_bar_r}
+        bg_color: ${color_bg_dark}
+        bg_opa: COVER
+        border_width: 0
+        shadow_width: 0
+        on_click:
+          then:
+            - lambda: 'id(scan_mode_idx) = 3;'
+            - script.execute: sync_mode_widget
+            - mqtt.publish:
+                topic: ${scan_mode_topic}
+                payload: "inventory"
+                retain: true
+        widgets:
+          - label:
+              id: lbl_inventory
+              text: "Inventory"
+              align: CENTER
+              text_color: ${color_text_dim}
+              text_font: ${font_mode}
