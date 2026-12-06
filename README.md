@@ -49,7 +49,7 @@ pi/                     Raspberry Pi capture service (Python)
   requirements.txt
   setup.sh              installs deps, venv, input-group membership
   basil-capture.service systemd unit
-  web_admin.py          optional web GUI: branch switch, update, MQTT view
+  web_admin.py          optional web GUI: branch + service control, logs
   basil-capture-web.service  its systemd unit
 hmi/                    the displays' firmware - one config, two boards
   basil-hmi.yaml        everything both displays do: MQTT, state, every screen
@@ -278,25 +278,38 @@ journalctl -u basil-capture -f     # watch logs
 #### Optional: the web admin
 
 Switching branches on the Pi to try a build means SSH, which is tedious from a
-phone. `pi/web_admin.py` is a small page that shows the current branch and
-commit and offers branch switch, update, restart, plus the tail of the
-service log.
+phone. `pi/web_admin.py` is a small page in three parts. **Branch Control** holds
+the branch, commit and path alongside the two things that change them —
+switch and update — because the details read as status rather than as the
+thing you were about to act on when they sat in a box of their own.
+**Service Control** is the two restarts. Below those sit the logs.
 
-It also watches the scanner over MQTT, so the page can say what the Pi is
+The page also watches the scanner over MQTT, so it can say what the Pi is
 actually doing and not only what it is running: the current scan mode, the
-screen now showing, the last item, the offline queue, and whether the broker
-still believes the Pi is online. **Live MQTT log** is the running tail of
-every message on the `basil/capture/` topics, newest first, with retained
-ones marked — usually enough to see why a display is showing the wrong thing
+screen now showing, the last item, the offline queue, and **Service status** —
+the capture service as the broker sees it, through the birth and Last Will
+messages rather than through systemd, since this page deliberately doesn't
+reach into the service it can restart. A Pi that lost power still reads
+`online` until the broker gives up on its keepalive.
+
+**The two logs are tabs, and both start closed.** Opening one starts it
+following along; clicking it again closes it, and at most one is ever on
+screen. Closed costs nothing, which is the point: the service log shells out
+to `journalctl` and the MQTT log renders a couple of hundred messages, and
+the index used to pay for the first of those on every single load to show
+forty lines nobody had asked for. The MQTT tab is the running tail of every
+message on the `basil/capture/` topics, newest first, with retained ones
+marked — usually enough to see why a display is showing the wrong thing
 without attaching a broker client of your own.
 
-Both update themselves a couple of times a second, without reloading the
-page: a few lines of inline JavaScript poll `/state`, which answers out of
-memory and asks the page which fragments it actually shows, so the index
-isn't handed the whole log to throw away. The git panel and the service log
-are not live — they answer questions nobody asks twice a second, and each
-one costs a subprocess. With JavaScript off, everything still renders; it
-just needs a reload.
+The scanner panel and whichever log is open update themselves a couple of
+times a second without reloading: a few lines of inline JavaScript poll
+`/state`, which answers out of memory and is told which fragments the page
+wants right now, so a closed tab is never rendered. The git panel is not
+live — the branch and the commit are answers to questions nobody asks twice
+a second. `/mqtt` was a page of its own once and still works; it redirects to
+the index with that tab open. With JavaScript off the page still renders and
+the controls still work, but the logs stay closed.
 
 It reuses the `mqtt:` section the scanner already uses, under its own client
 id (`-web`), and only ever subscribes: it publishes nothing, announces
