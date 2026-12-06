@@ -135,10 +135,30 @@ the same chip — the app doesn't colour them individually, so neither does the
 scanner. A tint per mode read as deliberate but matched nothing on the phone
 sitting next to it.
 
-Those three are the only values here taken from the app to the digit. The rest
-of the palette is close to it but not identical, because these panels are
-backlit in a kitchen and the phone's pastels wash out: the app's `DeepPurple`
-body is `#5D3A50` against the display's `0x5A3A4E`.
+The whole palette now comes from the app's theme, not just the chips:
+`DeepPurple #5D3A50` for the body, `DarkerHeaderPurple #422939` for the banner
+and the offline screens, `SuccessGreen #A5D6A7`, `ErrorRed #EF9A9A`,
+`Color.LightGray #D3D3D3` for secondary text.
+
+**The ink flips with the background**, and it has to. The app only ever tints a
+*word* with its green and red, always pairing them with `DeepPurple` content —
+it never changes the screen colour at all. This display floods the whole body
+instead, because you read it from across a kitchen, so the same pairing matters
+more here rather than less: white on `#A5D6A7` is 1.64:1 and effectively
+invisible. `ink_for()` in `refresh_screen` picks white or `DeepPurple` from the
+background's luma, and `set_ink()` repaints the title, body, countdown bar and
+stock pill together. The pill inverts rather than follows — it's a shape, so on
+a pale screen it becomes the dark one with a white numeral.
+
+Deriving the ink rather than listing it per status means a colour added later
+can't forget to bring its ink. Worst contrast on any screen is 4.46:1 (the
+error screen, at a type size WCAG counts as large); the rest are 4.5:1 to
+13:1.
+
+Two colours have no app counterpart, because the phone has no offline queue and
+never colours a screen while it looks something up. `color_queued` and
+`color_scanning` are the display's own — toned to sit with the app's two rather
+than against them, since the app's green and red are Material 200s.
 
 **Inventory** sits apart from those three because it books
 nothing at all: a scan looks the product up and shows what it is and how many
