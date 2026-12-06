@@ -127,10 +127,18 @@ for every scan:
 | Opened | marks stock opened in Grocy, consuming nothing | lavender |
 | Discard | consumes it flagged spoiled: thrown out, not used | red |
 
-Consume's chip is deliberately quiet — a tonal lift off the dark trough behind
-it, in the body purple — because it is what a scan does anyway. The other two
-carry the colour their result screen uses: they change the outcome, so they are
-meant to be noticed.
+The **Screen** column above is the result screen's colour, not the chip's. The
+chips take theirs straight from the phone app's `ModeButton`: the mode in force
+is filled in the app's `SuccessGreen` (`#A5D6A7`) with its `DeepPurple`
+(`#5D3A50`) label, and every other mode is a light-grey word. Every mode gets
+the same chip — the app doesn't colour them individually, so neither does the
+scanner. A tint per mode read as deliberate but matched nothing on the phone
+sitting next to it.
+
+Those three are the only values here taken from the app to the digit. The rest
+of the palette is close to it but not identical, because these panels are
+backlit in a kitchen and the phone's pastels wash out: the app's `DeepPurple`
+body is `#5D3A50` against the display's `0x5A3A4E`.
 
 **Inventory** sits apart from those three because it books
 nothing at all: a scan looks the product up and shows what it is and how many

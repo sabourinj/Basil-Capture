@@ -110,7 +110,12 @@ substitutions:
   repeat_topic: basil/capture/repeat
   print_topic: basil/capture/print_label
 
-  # --- Basil brand palette (matched to the app) ------------------------------
+  # --- Basil brand palette ---------------------------------------------------
+  # Close to the app's but not identical: these were picked for a backlit
+  # panel in a kitchen, where the phone's pastels wash out. The app's own
+  # DeepPurple is 0x5D3A50 against this 0x5A3A4E, its DarkerHeaderPurple
+  # 0x422939 against this 0x3A2130. The mode chips below are the exception -
+  # those ARE the app's values, to the digit.
   color_bg: "0x5A3A4E"        # deep purple body
   color_bg_dark: "0x3A2130"   # darker header/offline purple
   color_success: "0x6FB06B"   # Basil mint-forward green (readable on dark)
@@ -121,6 +126,16 @@ substitutions:
   color_text: "0xFFFFFF"      # primary white text
   color_text_dim: "0xC9B8C4"  # secondary lavender-grey text (dark bgs only)
   color_badge_text: "0x3A2130" # numeral inside the white stock badge
+
+  # Mode chips, lifted verbatim from the app's ModeButton
+  # (Basil/app/src/main/java/com/basil/grocyscanner/ui/ConfigScreens.kt): the
+  # chosen chip is filled SuccessGreen with DeepPurple text, every other one
+  # is a light-grey label. Note what is NOT here - a color per mode. The app
+  # gives Purchase, Consume and Inventory the same chip and lets the word do
+  # the work, so a scanner standing next to the phone had better do the same.
+  color_chip_on: "0xA5D6A7"       # app SuccessGreen: the mode now in force
+  color_chip_on_text: "0x5D3A50"  # app DeepPurple: its label
+  color_chip_off_text: "0xD3D3D3" # app LightGray: every other mode's label
 
 
 # Deliberately NOT given defaults here, so a device that forgets one fails the

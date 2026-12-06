@@ -48,7 +48,7 @@ obj:
         width: ${mode_pill_w}
         height: ${mode_bar_h}
         radius: ${mode_bar_r}
-        bg_color: ${color_bg_dark}
+        bg_color: ${color_chip_on}
         bg_opa: COVER
         border_width: 0
         shadow_width: 0
@@ -67,7 +67,7 @@ obj:
               text: "Consume"
               align: CENTER
               x: ${mode_pill_label_x}
-              text_color: ${color_text}
+              text_color: ${color_chip_on_text}
               text_font: ${font_pill}
           # chevron up: the page opens over the screen above this pill.
           - label:
@@ -75,5 +75,5 @@ obj:
               text: "\U0000e5ce"
               align: RIGHT_MID
               x: ${mode_caret_x}
-              text_color: ${color_text_dim}
+              text_color: ${color_chip_on_text}
               text_font: font_icons

@@ -55,7 +55,7 @@ obj:
               width: ${mode_seg_w}
               height: ${mode_bar_h}
               radius: ${mode_bar_r}
-              bg_color: ${color_text}
+              bg_color: ${color_chip_on}
               bg_opa: TRANSP
               border_width: 0
               shadow_width: 0
@@ -72,7 +72,7 @@ obj:
                     id: lbl_mode_0
                     text: "Consume"
                     align: CENTER
-                    text_color: ${color_text_dim}
+                    text_color: ${color_chip_off_text}
                     text_font: ${font_mode}
           - button:
               id: btn_mode_1
@@ -80,7 +80,7 @@ obj:
               width: ${mode_seg_w}
               height: ${mode_bar_h}
               radius: ${mode_bar_r}
-              bg_color: ${color_text}
+              bg_color: ${color_chip_on}
               bg_opa: TRANSP
               border_width: 0
               shadow_width: 0
@@ -97,7 +97,7 @@ obj:
                     id: lbl_mode_1
                     text: "Opened"
                     align: CENTER
-                    text_color: ${color_text_dim}
+                    text_color: ${color_chip_off_text}
                     text_font: ${font_mode}
           - button:
               id: btn_mode_2
@@ -105,7 +105,7 @@ obj:
               width: ${mode_seg_w}
               height: ${mode_bar_h}
               radius: ${mode_bar_r}
-              bg_color: ${color_text}
+              bg_color: ${color_chip_on}
               bg_opa: TRANSP
               border_width: 0
               shadow_width: 0
@@ -122,7 +122,7 @@ obj:
                     id: lbl_mode_2
                     text: "Discard"
                     align: CENTER
-                    text_color: ${color_text_dim}
+                    text_color: ${color_chip_off_text}
                     text_font: ${font_mode}
     - button:
         id: btn_inventory
@@ -149,5 +149,5 @@ obj:
               id: lbl_inventory
               text: "Inventory"
               align: CENTER
-              text_color: ${color_text_dim}
+              text_color: ${color_chip_off_text}
               text_font: ${font_mode}

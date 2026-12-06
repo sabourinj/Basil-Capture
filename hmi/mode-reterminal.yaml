@@ -22,31 +22,32 @@ script:
           if (i < 0 || i > 3) i = 0;
 
           // One segment is filled at a time; the rest sink into the bar.
-          // Consume's fill is the body purple - a tonal lift off the bar and
-          // nothing more, because it is what a scan does anyway and a loud
-          // chip would be shouting the expected. Opened and Discard carry
-          // the colors their result screens use: those change the outcome,
-          // so they are meant to catch the eye from across the kitchen.
-          static const uint32_t fills[] = {
-            ${color_bg}, ${color_scanning}, ${color_error}};
-          static const uint32_t fgs[] = {
-            ${color_text}, ${color_text}, ${color_text}};
+          // Every chosen chip looks the same, because that is what the app
+          // does: ModeButton fills the selected one SuccessGreen and sets its
+          // label in DeepPurple, whichever mode it happens to be. This file
+          // used to tint them per mode - body purple, lavender, red - which
+          // read as deliberate but matched nothing on the phone standing next
+          // to it. The word carries the meaning; the color says "this is the
+          // one", and that is all it says.
           lv_obj_t* segs[] = {id(btn_mode_0), id(btn_mode_1), id(btn_mode_2)};
           lv_obj_t* labels[] = {id(lbl_mode_0), id(lbl_mode_1), id(lbl_mode_2)};
           for (int s = 0; s < 3; s++) {
             bool on = (s == i);
-            lv_obj_set_style_bg_color(segs[s], lv_color_hex(fills[s]), 0);
+            lv_obj_set_style_bg_color(segs[s], lv_color_hex(${color_chip_on}), 0);
             lv_obj_set_style_bg_opa(segs[s], on ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
             lv_obj_set_style_text_color(
-                labels[s], lv_color_hex(on ? fgs[s] : ${color_text_dim}), 0);
+                labels[s],
+                lv_color_hex(on ? ${color_chip_on_text} : ${color_chip_off_text}), 0);
           }
 
-          // Inventory is its own pill: it books nothing, so it is not one of
-          // the three and never shares their highlight.
+          // Inventory sits in a pill of its own because it books nothing, not
+          // because it is a different kind of control: same chip, same green.
+          // Unselected it keeps the bar's dark fill, which is the trough the
+          // three segments are already sitting in.
           bool inv = (i == 3);
           lv_obj_set_style_bg_color(
               id(btn_inventory),
-              lv_color_hex(inv ? ${color_text} : ${color_bg_dark}), 0);
+              lv_color_hex(inv ? ${color_chip_on} : ${color_bg_dark}), 0);
           lv_obj_set_style_text_color(
               id(lbl_inventory),
-              lv_color_hex(inv ? ${color_badge_text} : ${color_text_dim}), 0);
+              lv_color_hex(inv ? ${color_chip_on_text} : ${color_chip_off_text}), 0);

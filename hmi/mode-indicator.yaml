@@ -28,42 +28,29 @@ script:
 
           // One row is filled at a time; the rest sink into the page, which
           // is the header purple for exactly this reason - the same trick the
-          // reTerminal's bar plays with its trough. Consume's fill is the body
-          // purple, a tonal lift and nothing more, because it is what a scan
-          // does anyway and a loud chip would be shouting the expected. Opened
-          // and Discard carry the colors their result screens use: those
-          // change the outcome. Inventory books nothing at all, so it is not
-          // one of the three and takes the white of the stock badge instead.
-          static const uint32_t fills[] = {
-            ${color_bg}, ${color_scanning}, ${color_error}, ${color_text}};
-          static const uint32_t fgs[] = {
-            ${color_text}, ${color_text}, ${color_text}, ${color_badge_text}};
-
+          // reTerminal's bar plays with its trough. Every chosen chip looks
+          // the same, because that is what the app does: ModeButton fills the
+          // selected one SuccessGreen and sets its label in DeepPurple,
+          // whichever mode it happens to be. This file used to tint them per
+          // mode, which read as deliberate but matched nothing on the phone
+          // standing next to it.
           lv_obj_t* rows[] = {id(btn_mode_0), id(btn_mode_1),
                               id(btn_mode_2), id(btn_mode_3)};
           lv_obj_t* labels[] = {id(lbl_mode_0), id(lbl_mode_1),
                                 id(lbl_mode_2), id(lbl_mode_3)};
           for (int s = 0; s < 4; s++) {
             bool on = (s == i);
-            lv_obj_set_style_bg_color(rows[s], lv_color_hex(fills[s]), 0);
+            lv_obj_set_style_bg_color(rows[s], lv_color_hex(${color_chip_on}), 0);
             lv_obj_set_style_bg_opa(rows[s], on ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
             lv_obj_set_style_text_color(
-                labels[s], lv_color_hex(on ? fgs[s] : ${color_text_dim}), 0);
+                labels[s],
+                lv_color_hex(on ? ${color_chip_on_text} : ${color_chip_off_text}), 0);
           }
 
-          // The pill on the idle screen is the chosen row, moved. Consume
-          // rests in the header purple rather than the body purple the row
-          // uses: there is no dark trough behind this pill, so the body color
-          // would sink it into the screen it sits on.
-          static const uint32_t pill_fills[] = {
-            ${color_bg_dark}, ${color_scanning}, ${color_error}, ${color_text}};
-          lv_obj_set_style_bg_color(
-              id(btn_mode_open), lv_color_hex(pill_fills[i]), 0);
+          // The pill on the idle screen is the chosen row, moved - so it is
+          // always a chosen chip, and never needs the unselected treatment.
+          // Only its word changes.
           lv_label_set_text(id(lbl_mode_open), names[i]);
-          lv_obj_set_style_text_color(
-              id(lbl_mode_open), lv_color_hex(fgs[i]), 0);
-          lv_obj_set_style_text_color(
-              id(lbl_mode_caret), lv_color_hex(fgs[i]), 0);
           // The name is centered in the pill with the chevron hanging off the
           // right, so it has to be re-centered whenever its width changes:
           // LVGL positions an object once at creation and lv_label_set_text()
@@ -147,7 +134,7 @@ lvgl:
                   width: 100%
                   height: ${mode_row_h}
                   radius: ${mode_row_r}
-                  bg_color: ${color_bg}
+                  bg_color: ${color_chip_on}
                   bg_opa: TRANSP
                   border_width: 0
                   shadow_width: 0
@@ -166,14 +153,14 @@ lvgl:
                         id: lbl_mode_0
                         text: "Consume"
                         align: CENTER
-                        text_color: ${color_text_dim}
+                        text_color: ${color_chip_off_text}
                         text_font: ${font_row}
               - button:
                   id: btn_mode_1
                   width: 100%
                   height: ${mode_row_h}
                   radius: ${mode_row_r}
-                  bg_color: ${color_scanning}
+                  bg_color: ${color_chip_on}
                   bg_opa: TRANSP
                   border_width: 0
                   shadow_width: 0
@@ -192,14 +179,14 @@ lvgl:
                         id: lbl_mode_1
                         text: "Opened"
                         align: CENTER
-                        text_color: ${color_text_dim}
+                        text_color: ${color_chip_off_text}
                         text_font: ${font_row}
               - button:
                   id: btn_mode_2
                   width: 100%
                   height: ${mode_row_h}
                   radius: ${mode_row_r}
-                  bg_color: ${color_error}
+                  bg_color: ${color_chip_on}
                   bg_opa: TRANSP
                   border_width: 0
                   shadow_width: 0
@@ -218,14 +205,14 @@ lvgl:
                         id: lbl_mode_2
                         text: "Discard"
                         align: CENTER
-                        text_color: ${color_text_dim}
+                        text_color: ${color_chip_off_text}
                         text_font: ${font_row}
               - button:
                   id: btn_mode_3
                   width: 100%
                   height: ${mode_row_h}
                   radius: ${mode_row_r}
-                  bg_color: ${color_text}
+                  bg_color: ${color_chip_on}
                   bg_opa: TRANSP
                   border_width: 0
                   shadow_width: 0
@@ -244,7 +231,7 @@ lvgl:
                         id: lbl_mode_3
                         text: "Inventory"
                         align: CENTER
-                        text_color: ${color_text_dim}
+                        text_color: ${color_chip_off_text}
                         text_font: ${font_row}
         - button:
             id: btn_mode_done
