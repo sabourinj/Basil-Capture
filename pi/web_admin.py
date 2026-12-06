@@ -679,9 +679,6 @@ def main_page(cfg, token, message=None, error=None):
         tabs.append("<button class=tab type=button data-tab=mqtt "
                     "aria-controls=log aria-expanded=false>MQTT log</button>")
         panels.append("<div class='panel log' id=log hidden></div>")
-    out.append(f"<div class=card><div class=tabs>{''.join(tabs)}</div>"
-               f"{''.join(panels)}</div>")
-
     held = Handler.tap.capacity if Handler.tap is not None else 0
     note = ("Both start closed, and a closed one costs nothing: the service "
             "log shells out to journalctl and the MQTT log renders the last "
@@ -692,7 +689,12 @@ def main_page(cfg, token, message=None, error=None):
             "The log starts closed, and a closed one costs nothing: it "
             "shells out to journalctl only while it is open. Open it and it "
             "keeps up on its own.")
-    out.append(f"<p class=hint>{note}</p>")
+    # The note sits inside the card, under the panels, where the other two
+    # cards keep theirs - a hint floating below the box read as a caption on
+    # the page rather than on the thing it explains.
+    out.append(f"<div class=card><div class=tabs>{''.join(tabs)}</div>"
+               f"{''.join(panels)}"
+               f"<p class=hint style='margin:.75rem 0 0'>{note}</p></div>")
 
     # The branch, the commit and the fetch are answers to questions nobody
     # asks twice a second, so they still only change on a reload.
