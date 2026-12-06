@@ -225,6 +225,9 @@ def main():
                                          action=action, spoiled=spoiled,
                                          unit=amount)
                     reader.beep("success")
+                    # The item is booked, so a one-shot mode is spent: back
+                    # to Consume before the next scan can inherit it.
+                    display.reset_scan_mode()
                     # Grocy just answered, so anything held back from an
                     # earlier outage can go now instead of at the next tick.
                     flusher.poke()
@@ -246,6 +249,10 @@ def main():
                             print(f"  queued for retry ({depth} waiting)")
                             display.publish_queue_depth(depth)
                             display.show_queued(depth)
+                            # The item left the shelf even though Grocy has
+                            # not heard yet, and the queue already carries the
+                            # mode it was scanned in, so this one is spent too.
+                            display.reset_scan_mode()
 
             # display.result_sec follows the Indicator's Settings slider, so it
             # is read fresh each time rather than once at startup. The Undo

@@ -147,12 +147,27 @@ wide pill with the mode now in force, and tapping it opens a page of the four.
 One extra tap to change mode, which is the right way round: scanning has to be
 no-touch, changing mode happens once when you walk up to the shelf.
 
-The mode is retained on MQTT, so both displays and the Pi always agree. It is
-sticky while you work, but it resets to Consume when the screen times out and
-goes dark: Opened and Discard change what a scan does to stock, and the next
-person at the shelf shouldn't inherit one from whoever was there before. It is
-deliberately *not* kept in the displays' flash either, so a power cycle lands
-back on plain Consume.
+The mode is retained on MQTT, so both displays and the Pi always agree.
+
+**Opened and Discard are one-shot.** The scan that uses one spends it: as soon
+as the item is booked, the Pi puts the mode back to Consume and says so on
+MQTT, so both screens follow even if one was asleep for the scan. They are
+chosen for a particular item, and leaving one in force is how the shelf ends up
+with the next scan marked thrown out by someone who never knew the mode was
+set.
+
+Two deliberate exceptions. A Grocy **error** leaves the mode alone, so the
+retry happens in the mode you meant rather than silently as a Consume. And
+**Inventory** is never spent, because it books nothing at all — you can walk
+the shelf looking things up without going back to the page between each one. A
+scan that only reached the Pi's offline **queue** does spend the mode: the item
+left the shelf whether or not Grocy heard, and the queue already carries the
+mode it was scanned in.
+
+The mode also resets to Consume when the screen times out and goes dark, which
+covers setting one and then walking away without scanning. It is deliberately
+*not* kept in the displays' flash either, so a power cycle lands back on plain
+Consume.
 
 `queued` means Grocy couldn't be reached, so the scan was written to the
 Pi's on-disk queue and will be replayed when Grocy answers again. A scan

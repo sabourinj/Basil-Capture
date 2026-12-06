@@ -92,6 +92,52 @@ class IdleWordingTest(DisplayTestCase):
         self.d._apply_mode("nonsense")
         self.assertEqual(self.d.scan_mode, "discard")
 
+class ModeResetTest(DisplayTestCase):
+    """reset_scan_mode: a one-shot mode is spent by the scan that uses it."""
+
+    def mode_publishes(self):
+        return [(payload, retain) for topic, payload, retain in self.sent
+                if topic == self.d.scan_mode_topic]
+
+    def test_discard_goes_back_to_consume(self):
+        self.d._apply_mode("discard")
+        self.assertTrue(self.d.reset_scan_mode())
+        self.assertEqual(self.d.scan_mode, "consume")
+
+    def test_it_tells_everyone_else_retained(self):
+        # Retained, or a display that was asleep for the scan comes back
+        # still showing Discard.
+        self.d._apply_mode("opened")
+        self.d.reset_scan_mode()
+        self.assertEqual(self.mode_publishes(), [("consume", True)])
+
+    def test_consume_is_already_consume_so_nothing_is_said(self):
+        # Every booked scan calls this; only the ones that moved should talk.
+        self.assertFalse(self.d.reset_scan_mode())
+        self.assertEqual(self.mode_publishes(), [])
+
+    def test_the_echo_of_our_own_publish_is_a_no_op(self):
+        # The retained publish comes straight back on our own subscription.
+        self.d._apply_mode("discard")
+        self.d.reset_scan_mode()
+        self.d._apply_mode("consume")
+        self.assertEqual(self.d.scan_mode, "consume")
+        self.assertEqual(len(self.mode_publishes()), 1)
+
+    def test_the_idle_screen_stops_saying_discard_mode(self):
+        self.d._apply_mode("discard")
+        self.d.reset_scan_mode()
+        self.d.show_idle()
+        self.assertEqual(self.status()["badge"], "")
+
+    def test_inventory_is_reset_too_if_it_is_ever_asked_to_be(self):
+        # Nothing calls it from an Inventory scan - that books nothing, so
+        # there is nothing to spend - but the method itself is not choosy.
+        self.d._apply_mode("inventory")
+        self.assertTrue(self.d.reset_scan_mode())
+        self.assertEqual(self.d.scan_mode, "consume")
+
+
     def test_a_mode_change_leaves_a_result_on_screen_alone(self):
         self.scan("Milk", "a", "t1")
         self.d._apply_mode("discard")
