@@ -1,6 +1,6 @@
 # Secrets / local config
 pi/config.yaml
-indicator/secrets.yaml
+hmi/secrets.yaml
 secrets.yaml
 
 # Python

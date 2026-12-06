@@ -1,0 +1,285 @@
+# =============================================================================
+# Basil Capture HMI - SenseCAP Indicator D1 (480x480, ESP32-S3)
+# =============================================================================
+# Half of the Indicator's firmware: the board, and the sizes the shared layout
+# is drawn at. The other half - every screen, every handler, the whole MQTT
+# protocol - is in basil-hmi.yaml, which includes this file when it is built
+# with `device` set to `indicator`:
+#
+#   esphome -s device indicator run basil-hmi.yaml
+#
+# or by opening basil-capture-indicator.yaml in the ESPHome dashboard.
+#
+# Nothing in here decides behaviour. If you find yourself wanting to change
+# what a screen DOES from this file, it belongs in basil-hmi.yaml instead, so
+# the reTerminal gets it too.
+#
+# Screen sleep: the backlight turns off after the Settings page's "Screen
+# timeout" of quiet (15 s - 10 min, or Never; default 1 min) and wakes on a
+# scan, a touch, or the top user button (GPIO38). It stays on for as long as a
+# scanning/success/error screen is showing.
+#
+# First flash over USB-C (the port on the *bottom* of the unit); then OTA.
+# =============================================================================
+
+substitutions:
+  name: basil-capture-indicator
+  friendly_name: Basil Capture Indicator
+  # This display's own birth/LWT topic. The Pi answers it with a fresh
+  # "ready" (display_availability_topics in pi/config.example.yaml).
+  self_availability_topic: basil/capture/indicator/availability
+  # The Indicator owns the result-screen time: it publishes its stored value
+  # whenever the Pi comes online, so after a Pi restart its setting is the one
+  # that wins. The reTerminal follows that value rather than pushing its own.
+  owns_result_sec: "true"
+
+  # --- Size profile ----------------------------------------------------------
+  # Every number the shared lvgl: block reads, at this panel's scale. These are
+  # not derived from anything: they are what the screen was tuned to by eye on
+  # the real unit, so change one only against the glass. The reTerminal's file
+  # defines the same names at its own sizes.
+  #
+  # The logo is scaled from an 804x615 source.
+  logo_size: 63x48
+
+  # Header banner: height, and where the wordmark, the leaf and the page name
+  # sit in it.
+  banner_h: "72"
+  brand_x: "24"
+  leaf_x: "128"
+  page_title_x: "-24"
+
+  # The round header buttons (gear, Recent, undo, cart, +1, print) and the
+  # Done buttons: one tap target size, a radius of half it, and the three
+  # right-hand slots they occupy. The gaps are deliberate - 12 px from the
+  # screen edge and 24 px between buttons, double the edge margin, so a thumb
+  # aimed at one doesn't land on its neighbour. The boot spinner matches.
+  tap_target: "56"
+  tap_target_r: "28"
+  icon_x1: "-12"
+  icon_x2: "-92"
+  icon_x3: "-172"
+  spinner_arc: "6"
+
+  # Scanner reticle: the frame, and the corner bars pinned to it.
+  reticle_w: "360"
+  reticle_h: "210"
+  bracket_len: "64"
+  bracket_thick: "8"
+
+  # The centered text column (title / spinner / product name / stock pill) and
+  # the footer. status_group_dy and footer_dy are also what refresh_screen
+  # re-anchors to after every text change, so the two must agree.
+  text_col_w: "440"
+  status_group_dy: "24"
+  status_pad_row: "24"
+  footer_dy: "-16"
+
+  # Stock badge: a numeral in a white pill. The radius is half the height, so
+  # the ends stay round at any width, and the side padding is what keeps a
+  # single digit from rendering narrower than it is tall.
+  row_h: "44"
+  badge_r: "22"
+  badge_pad_x: "20"
+
+  # Countdown bar under the banner.
+  countdown_h: "6"
+
+  # Scan-mode picker. Unlike everything else in this profile, these are read
+  # by this screen's OWN files - mode-control-indicator.yaml (the pill on the
+  # idle screen) and mode-indicator.yaml (the page it opens) - and not by the
+  # shared layout, because 480 px has no room for the reTerminal's four-up
+  # bar. They are still tuned here, with the rest of the numbers.
+  #
+  # The pill, in the footer's slot: the same 48 px the bar's segments were,
+  # but 240 px wide instead of 100. The name is centered with the chevron
+  # hanging off the right edge, so it is nudged left by half the chevron.
+  mode_bar_h: "48"
+  mode_bar_r: "24"
+  mode_pill_w: "240"
+  mode_pill_label_x: "-14"
+  mode_caret_x: "-14"
+
+  # The page. Four rows below the 72 px banner: 4x66 + 3x10 leaves the stack
+  # ending at y 378, and Done owns 410-462 below it. The rows are deliberately
+  # taller than the name needs: the whole row is the tap target, and 66 px is
+  # what makes it one a thumb cannot miss.
+  mode_col_y: "84"
+  mode_col_w: "400"
+  mode_row_h: "66"
+  mode_row_r: "33"
+  mode_pad_row: "10"
+  mode_done_h: "52"
+  mode_done_r: "26"
+  mode_done_y: "-18"
+
+  # Recent page: the rows box, each row's name label and its Undo button.
+  hist_box_align: TOP_MID
+  hist_box_y: "96"
+  hist_box_w: 92%
+  hist_label_w: 71%
+  hist_label_h: "30"
+  hist_btn_w: "96"
+  hist_btn_h: "40"
+  hist_btn_r: "20"
+  hist_pad_row: "6"
+
+  # Settings page. The column is sized so the sliders keep the width they had;
+  # knob_pad is the knob's overhang past its track, which the column pads for
+  # at top and bottom so the last knob isn't clipped flat.
+  settings_col_w: "360"
+  settings_pad_row: "16"
+  settings_spacer_h: "14"
+  slider_h: "24"
+  knob_pad: "10"
+  done_w: "190"
+  done_y: "-28"
+
+  # Font slots. LVGL's built-in montserrat_* come in one weight only, so the
+  # bold ones are pulled from Google Fonts in font: below.
+  font_title: font_bold_28      # the screen title
+  font_brand: montserrat_28     # "Basil" in the banner
+  font_page: montserrat_28      # the page name opposite it
+  font_body: montserrat_28      # product name / body text
+  font_label: montserrat_20     # section labels, Recent rows, stock numeral
+  font_footer: montserrat_20    # the footer line
+  font_mode: montserrat_16      # a mode's one-line explanation
+  font_pill: montserrat_20      # a mode's name, on the pill
+  font_row: montserrat_28       # a mode's name, on its row of the mode page
+  font_value: montserrat_28     # a setting's current value
+  font_done: montserrat_28      # the Done buttons
+  font_repeat: font_bold_28     # the +1 button
+
+esphome:
+  min_version: 2024.6.0
+  platformio_options:
+    board_build.flash_mode: dio
+
+# ESP32-S3 with octal PSRAM. The display will NOT initialize without PSRAM
+# configured correctly - this is the usual cause of a black/backlight-off screen.
+esp32:
+  board: esp32-s3-devkitc-1
+  variant: esp32s3
+  flash_size: 8MB
+  framework:
+    type: esp-idf
+    sdkconfig_options:
+      CONFIG_ESPTOOLPY_FLASHSIZE_8MB: "y"
+      CONFIG_ESP32S3_DEFAULT_CPU_FREQ_240: "y"
+      CONFIG_ESP32S3_DATA_CACHE_64KB: "y"
+      CONFIG_SPIRAM_FETCH_INSTRUCTIONS: "y"
+      CONFIG_SPIRAM_RODATA: "y"
+
+psram:
+  mode: octal
+  speed: 80MHz
+
+logger:
+  level: INFO
+  hardware_uart: UART0
+
+# Bold weight for the screen title (lbl_title). LVGL's built-in montserrat_*
+# fonts only come in one weight, so this one is pulled from Google Fonts at
+# compile time. glyphs is all of printable ASCII on purpose: any character
+# missing here renders as a blank.
+font:
+  - file:
+      type: gfonts
+      family: Montserrat
+      weight: 700
+    id: font_bold_28
+    size: 28
+    bpp: 4
+    glyphs: " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"
+  # Material icons for the header buttons, pulled from Google Fonts at compile
+  # time (first build downloads the font; ESPHome caches it afterwards). Only
+  # the glyphs we draw are kept, so it costs almost nothing in flash.
+  #   e8b8 = settings (gear)    e166 = undo    e854 = add_shopping_cart
+  #   e8b3 = history (Recent)    e8ad = print (label)
+  #   e5ce = expand_less, the chevron on the scan-mode pill
+  - file: "gfonts://Material+Symbols+Outlined"
+    id: font_icons
+    size: 32
+    bpp: 4
+    glyphs: ["\U0000e8b8", "\U0000e166", "\U0000e854", "\U0000e8b3",
+             "\U0000e8ad", "\U0000e5ce"]
+
+# --- Display stack ----------------------------------------------------------
+i2c:
+  - id: bus_a
+    sda: GPIO39
+    scl: GPIO40
+    scan: false
+
+# SPI bus used to send the display's init sequence at boot. Required by the
+# mipi_rgb driver even though pixel data runs over the parallel RGB bus.
+spi:
+  - id: lcd_spi
+    clk_pin: GPIO41
+    mosi_pin: GPIO48
+    miso_pin: GPIO47
+
+pca9554:
+  - id: pca9554a_device
+    address: 0x20
+    pin_count: 16
+    i2c_id: bus_a
+
+display:
+  - platform: mipi_rgb
+    model: SEEED-INDICATOR-D1
+    id: sensecap_display
+    update_interval: never
+    auto_clear_enabled: false
+
+light:
+  - platform: monochromatic
+    id: backlight
+    output: backlight_output
+    default_transition_length: 0s
+    restore_mode: ALWAYS_ON
+
+output:
+  - platform: ledc
+    id: backlight_output
+    pin:
+      number: GPIO45
+      ignore_strapping_warning: true
+    frequency: 100Hz
+
+# --- Touch + screen wake inputs ---------------------------------------------
+# LVGL picks this touchscreen up automatically: with a single touchscreen no
+# `touchscreens:` entry is needed under lvgl:. Every release also wakes the
+# backlight. The mirror transform is the one the ESPHome device page uses for
+# this board; it has to match the display so taps land on the buttons. If taps
+# land on the opposite side of the screen, flip these.
+touchscreen:
+  - platform: ft5x06
+    id: sensecap_touchscreen
+    transform:
+      mirror_x: true
+      mirror_y: true
+    on_release:
+      then:
+        - light.turn_on: backlight
+        - script.execute: screen_sleep
+
+# User button on top of the unit (GPIO38, normally high, so inverted).
+# internal: true keeps it out of MQTT discovery / Home Assistant.
+binary_sensor:
+  - platform: gpio
+    id: user_button
+    name: "User Button"
+    internal: true
+    pin:
+      number: GPIO38
+      inverted: true
+    on_press:
+      then:
+        - light.turn_on: backlight
+        - script.execute: screen_sleep
+
+# The panel the shared lvgl: block draws on. Every page is in basil-hmi.yaml.
+lvgl:
+  displays:
+    - sensecap_display

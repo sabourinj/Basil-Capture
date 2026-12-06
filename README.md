@@ -51,12 +51,18 @@ pi/                     Raspberry Pi capture service (Python)
   basil-capture.service systemd unit
   web_admin.py          optional web GUI: branch switch, update, MQTT view
   basil-capture-web.service  its systemd unit
-indicator/
-  indicator-d1.yaml     ESPHome firmware for the SenseCAP Indicator D1
+hmi/                    the displays' firmware - one config, two boards
+  basil-hmi.yaml        everything both displays do: MQTT, state, every screen
+  hardware-indicator.yaml   SenseCAP Indicator D1: its board and its sizes
+  hardware-reterminal.yaml  reTerminal D1001: its board and its sizes
+  mode-control-indicator.yaml    the scan-mode pill on the idle screen
+  mode-control-reterminal.yaml   the scan-mode bar on the idle screen
+  mode-indicator.yaml            paints them, and the page the pill opens
+  mode-reterminal.yaml           paints them
+  basil-capture-indicator.yaml   dashboard stub (picks indicator)
+  basil-capture-reterminal.yaml  dashboard stub (picks reterminal)
   secrets.example.yaml  wifi + mqtt secrets template
-reterminal/
-  reterminal-d1001.yaml ESPHome firmware for the 8" reTerminal D1001
-  secrets.example.yaml  same secrets as the Indicator
+  basil_logo.png        the sprig in every banner
 tools/
   test_publish.py       fake status publisher to test the screen alone
   test_beep.py          plays SSI beep tones on the scanner
@@ -112,8 +118,8 @@ you'd rather define the entities yourself.
 
 ### Scan modes
 
-A segmented bar at the bottom of the idle screen sets what a scan does, and the
-Pi reads it fresh for every scan:
+The bottom of the idle screen sets what a scan does, and the Pi reads it fresh
+for every scan:
 
 | Mode | What a scan does | Screen |
 |------|------------------|--------|
@@ -121,24 +127,55 @@ Pi reads it fresh for every scan:
 | Opened | marks stock opened in Grocy, consuming nothing | lavender |
 | Discard | consumes it flagged spoiled: thrown out, not used | red |
 
-Consume's chip is deliberately quiet — a tonal lift off the bar in the body
-purple — because it is what a scan does anyway. The other two carry the colour
-their result screen uses: they change the outcome, so they are meant to be
-noticed.
+The **Screen** column above is the result screen's colour, not the chip's. The
+chips take theirs straight from the phone app's `ModeButton`: the mode in force
+is filled in the app's `SuccessGreen` (`#A5D6A7`) with its `DeepPurple`
+(`#5D3A50`) label, and every other mode is a light-grey word. Every mode gets
+the same chip — the app doesn't colour them individually, so neither does the
+scanner. A tint per mode read as deliberate but matched nothing on the phone
+sitting next to it.
 
-**Inventory** sits apart from those three, in its own pill, because it books
+Those three are the only values here taken from the app to the digit. The rest
+of the palette is close to it but not identical, because these panels are
+backlit in a kitchen and the phone's pastels wash out: the app's `DeepPurple`
+body is `#5D3A50` against the display's `0x5A3A4E`.
+
+**Inventory** sits apart from those three because it books
 nothing at all: a scan looks the product up and shows what it is and how many
 are in stock, and offers two buttons — add to the shopping list, or print its
 label. Printing goes through Grocy's own label printer, so Grocy needs
 `FEATURE_FLAG_LABELPRINTER` and a `LABEL_PRINTER_WEBHOOK`; without them the
 display says *No label printer* rather than failing quietly.
 
-The mode is retained on MQTT, so both displays and the Pi always agree. It is
-sticky while you work, but it resets to Consume when the screen times out and
-goes dark: Opened and Discard change what a scan does to stock, and the next
-person at the shelf shouldn't inherit one from whoever was there before. It is
-deliberately *not* kept in the displays' flash either, so a power cycle lands
-back on plain Consume.
+**The two screens offer these differently**, and it is the only place they do.
+The reTerminal has the width to put all four in the open: three segments in one
+bar, with Inventory in a pill beside it. The same layout on the Indicator meant
+four 100 px targets under the reticle with 16 px type, so that screen shows one
+wide pill with the mode now in force, and tapping it opens a page of the four.
+One extra tap to change mode, which is the right way round: scanning has to be
+no-touch, changing mode happens once when you walk up to the shelf.
+
+The mode is retained on MQTT, so both displays and the Pi always agree.
+
+**Opened and Discard are one-shot.** The scan that uses one spends it: as soon
+as the item is booked, the Pi puts the mode back to Consume and says so on
+MQTT, so both screens follow even if one was asleep for the scan. They are
+chosen for a particular item, and leaving one in force is how the shelf ends up
+with the next scan marked thrown out by someone who never knew the mode was
+set.
+
+Two deliberate exceptions. A Grocy **error** leaves the mode alone, so the
+retry happens in the mode you meant rather than silently as a Consume. And
+**Inventory** is never spent, because it books nothing at all — you can walk
+the shelf looking things up without going back to the page between each one. A
+scan that only reached the Pi's offline **queue** does spend the mode: the item
+left the shelf whether or not Grocy heard, and the queue already carries the
+mode it was scanned in.
+
+The mode also resets to Consume when the screen times out and goes dark, which
+covers setting one and then walking away without scanning. It is deliberately
+*not* kept in the displays' flash either, so a power cycle lands back on plain
+Consume.
 
 `queued` means Grocy couldn't be reached, so the scan was written to the
 Pi's on-disk queue and will be replayed when Grocy answers again. A scan
@@ -295,43 +332,91 @@ shell command from anything you type, and blocks an update when tracked files
 have uncommitted changes. It is still one shared password on your LAN — don't
 forward the port.
 
-### 3. SenseCAP Indicator D1 (ESPHome)
+### 3. The displays (ESPHome)
 
-1. In the ESPHome dashboard (or CLI), add `indicator/indicator-d1.yaml`.
-2. Merge `indicator/secrets.example.yaml` into your ESPHome `secrets.yaml`
-   with real Wi-Fi + MQTT values (same broker/creds as the Pi).
-3. **First flash over USB-C** (the port on the *bottom* of the unit). After
-   that, updates go over the air.
+Both displays run **one** config, `hmi/basil-hmi.yaml`. It holds everything a
+display does — the MQTT topics and their handlers, the state, `refresh_screen`
+and every screen's layout. The board comes from `hardware-${device}.yaml`,
+which it includes, and which the `device` substitution picks:
 
-### 3b. Optional: reTerminal D1001 (8" display)
+```bash
+esphome -s device indicator run hmi/basil-hmi.yaml
+```
 
-`reterminal/reterminal-d1001.yaml` is the same status display at 8", for a
-station where the Indicator is too small. It speaks the same MQTT protocol, so
-it can run next to the Indicator or replace it, and the Pi needs no config
-change: it answers both displays' birth messages by default
-(`display_availability_topics` in `config.example.yaml`).
+```bash
+esphome -s device reterminal run hmi/basil-hmi.yaml
+```
 
-1. Use ESPHome 2026.10 or newer (ESP32-P4, the `mipi_dsi` D1001 preset and the
-   `gsl3670` touch driver).
-2. Add `reterminal/reterminal-d1001.yaml` with the same `secrets.yaml` values as
-   the Indicator. The logo is downloaded from this repo at compile time, so
-   nothing needs copying next to it, but the build needs network access and the
-   repo has to stay public.
-3. Pick the orientation with the `rotation` substitution: `"0"` is portrait
-   (the panel's native orientation), `"90"` or `"270"` is landscape on the
-   included stand. The layout adapts to either.
-4. First flash over USB-C; afterwards OTA.
+The ESPHome **dashboard** has no way to pass `-s`, so there is a six-line stub
+for each board. Open `hmi/basil-capture-indicator.yaml` or
+`hmi/basil-capture-reterminal.yaml` there instead; each sets `device` and
+includes the real config. Nothing else belongs in them.
+
+Before the first build, merge `hmi/secrets.example.yaml` into your ESPHome
+`secrets.yaml` with real Wi-Fi and MQTT values (the same broker and credentials
+as the Pi). Both boards share the one `hmi/secrets.yaml`.
+
+**First flash over USB-C**, then OTA. On the Indicator that is the port on the
+*bottom* of the unit. The reTerminal needs ESPHome 2026.10 or newer (ESP32-P4,
+`esp32_hosted`, the `mipi_dsi` D1001 preset and the `gsl3670` touch driver).
+
+#### What goes where
+
+`basil-hmi.yaml` is where you change what a display *does* — a new screen, a
+different topic, a button that behaves differently. Write it once and both
+displays get it. That is the whole point of the file: the two configs used to
+be maintained in lockstep by hand, every change written twice, until one edit
+landed on only one side and they drifted.
+
+`hardware-indicator.yaml` and `hardware-reterminal.yaml` hold only facts about
+a board: the chip, PSRAM, pins, buses, the display driver, backlight, touch,
+the fonts at that panel's sizes — and that board's **size profile**, which is
+every width, height, offset, radius and font slot the shared layout reads as a
+`${substitution}`. Both files define the same names at their own values, so
+the Indicator's screens stay 480x480 and the reTerminal's stay 800x1280.
+
+`mode-control-${device}.yaml` and `mode-${device}.yaml` are the one exception
+to all of the above: the scan-mode picker, which the two screens genuinely do
+differently (above). The first is the markup, pulled into `main_page` as a
+single widget; the second is a package holding the script that paints it, and
+on the Indicator the page that pill opens. They agree on one id, `mode_area` —
+the thing `refresh_screen` shows on idle and hides on everything else — so the
+shared file never needs to know which screen it is driving. Everything else
+about scan mode is still written once: the global, the topic, the handler that
+follows the broker, and the reset to Consume when the screen sleeps.
+
+The size profile is the honest cost of one file. Rewriting the layout in
+percentages so it "just scales" would have thrown away a week of tuning both
+screens by eye on real hardware, so every number each display was tuned to is
+preserved instead, named for what it is (`banner_h`, `mode_seg_w`,
+`hist_label_w`, `font_title`) rather than derived from anything.
+
+The widget ids are the contract between the two halves: `basil-hmi.yaml`'s
+scripts show, hide and write to widgets by name, so a renamed id breaks the
+build.
+
+#### The reTerminal
+
+`hardware-reterminal.yaml` is the same status display at 8", for a station
+where the Indicator is too small. It can run next to the Indicator or replace
+it, and the Pi needs no config change: it answers both displays' birth
+messages by default (`display_availability_topics` in `config.example.yaml`).
+
+Pick the orientation with the `rotation` substitution: `"0"` is portrait (the
+panel's native orientation), `"90"` or `"270"` is landscape on the included
+stand. The layout adapts to either. If taps land in the wrong place after
+changing it, add a `transform:` to `touchscreen:`.
 
 Two hardware values come from community configs rather than Seeed's docs and
-are marked UNVERIFIED in the YAML: `engineering_sample: true` (try `false` if
+are marked UNVERIFIED in that file: `engineering_sample: true` (try `false` if
 the build or boot fails) and the IO-expander pins that power the LCD (check
-these if the backlight comes on but the panel stays black). If taps land in the
-wrong place after changing `rotation`, add a `transform:` to `touchscreen:`.
+these if the backlight comes on but the panel stays black).
 
 With two displays, the result-time slider on either one sets it for both: the
 reTerminal follows the retained `settings/result_sec` value. The Indicator
 pushes its own stored value when the Pi comes online, so after a Pi restart the
-Indicator's setting wins.
+Indicator's setting wins. That is the `owns_result_sec` substitution — exactly
+one display sets it to `"true"`.
 
 The D1001's camera is not used: ESPHome has no driver for it yet.
 

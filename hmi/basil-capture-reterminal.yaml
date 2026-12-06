@@ -1,0 +1,18 @@
+# =============================================================================
+# Basil Capture HMI - reTerminal D1001 (ESPHome dashboard stub)
+# =============================================================================
+# The firmware is basil-hmi.yaml; this file only says which board to build it
+# for. It exists because the ESPHome dashboard has no way to pass -s, so it
+# cannot set `device` itself. From the command line this file is unnecessary:
+#
+#   esphome -s device reterminal run basil-hmi.yaml
+#
+# Nothing else belongs in here. Per-board settings go in hardware-reterminal.yaml,
+# and anything either display does goes in basil-hmi.yaml.
+# =============================================================================
+
+substitutions:
+  device: reterminal
+
+packages:
+  hmi: !include basil-hmi.yaml

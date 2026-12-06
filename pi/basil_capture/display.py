@@ -296,6 +296,37 @@ class Display:
         self.client.publish(self.queue_topic, str(int(depth)), qos=1,
                             retain=True)
 
+    def reset_scan_mode(self):
+        """Put the mode back to Consume after a scan has booked something.
+
+        Opened and Discard are one-shot on purpose. They are chosen for a
+        particular item, and leaving one in force is how the shelf ends up
+        with the next scan marked thrown out by someone who never knew the
+        mode was set. So the scan that uses one also spends it.
+
+        Only the Pi can do this honestly: it is the thing that knows a scan
+        completed, and doing it here means the rule is written once instead
+        of once per display. The publish is retained, so both screens and
+        Home Assistant follow, and a display that was asleep for the scan
+        still comes back to the right mode.
+
+        Called only where a scan actually changed stock. A Grocy error leaves
+        the mode alone so the retry is in the mode you meant, and Inventory
+        books nothing at all, so there is nothing to spend. Returns True if
+        the mode actually moved.
+        """
+        with self._lock:
+            if self.scan_mode == DEFAULT_SCAN_MODE:
+                return False
+            self.scan_mode = DEFAULT_SCAN_MODE
+        print(f"Scan mode back to {DEFAULT_SCAN_MODE} after the scan")
+        # Outside the lock: this comes straight back to _apply_mode on our own
+        # subscription, which takes the same lock. It is a no-op there - the
+        # value already matches - but only if we are not still holding it.
+        self.client.publish(self.scan_mode_topic, DEFAULT_SCAN_MODE, qos=1,
+                            retain=True)
+        return True
+
     def _publish_discovery(self):
         """Announce four entities to Home Assistant, retained.
 

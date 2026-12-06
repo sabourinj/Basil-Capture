@@ -1,0 +1,350 @@
+# =============================================================================
+# Basil Capture HMI - reTerminal D1001 (800x1280, ESP32-P4)
+# =============================================================================
+# Half of the reTerminal's firmware: the board, and the sizes the shared layout
+# is drawn at. The other half - every screen, every handler, the whole MQTT
+# protocol - is in basil-hmi.yaml, which includes this file when it is built
+# with `device` set to `reterminal`:
+#
+#   esphome -s device reterminal run basil-hmi.yaml
+#
+# or by opening basil-capture-reterminal.yaml in the ESPHome dashboard.
+#
+# Nothing in here decides behaviour. If you find yourself wanting to change
+# what a screen DOES from this file, it belongs in basil-hmi.yaml instead, so
+# the Indicator gets it too.
+#
+# What differs from the Indicator, beyond size: this display FOLLOWS the
+# retained result_sec setting rather than pushing its own, so two displays
+# never fight over it (owns_result_sec below). Moving the slider here still
+# publishes the new value, and the Indicator's slider simply isn't updated
+# until its next reboot.
+#
+# Hardware config comes from the ESPHome display/touch presets for this board
+# and the community thread "Home Assistant with Seeed D1001". Two values there
+# are marked UNVERIFIED below; check them first if the screen stays dark.
+#
+# Needs a recent ESPHome (2026.10+): ESP32-P4, esp32_hosted, the mipi_dsi
+# SEEED-RETERMINAL-D1001 preset and the gsl3670 touch driver.
+#
+# First flash over USB-C; afterwards OTA.
+# =============================================================================
+
+substitutions:
+  name: basil-capture-reterminal
+  friendly_name: Basil Capture reTerminal
+  # 0 = portrait (native). 90 or 270 = landscape on the included stand.
+  # If taps land in the wrong place after changing this, see touchscreen:.
+  rotation: "0"
+  # This display's own birth/LWT topic. The Pi answers it with a fresh
+  # "ready" (display_availability_topics in pi/config.example.yaml).
+  self_availability_topic: basil/capture/reterminal/availability
+  # This display follows the result-screen time rather than owning it: it
+  # never pushes its stored value at the Pi, and instead takes whatever is
+  # retained on the result_sec topic (the subscription at the bottom of this
+  # file). The Indicator is the one that owns it.
+  owns_result_sec: "false"
+
+  # --- Size profile ----------------------------------------------------------
+  # Every number the shared lvgl: block reads, at this panel's scale. These are
+  # not derived from anything: they are what the screen was tuned to by eye on
+  # the real unit, so change one only against the glass. The Indicator's file
+  # defines the same names at its own sizes.
+  #
+  # The layout leans on alignment and percentages where it can, so it works in
+  # portrait (rotation 0) and landscape (90/270) alike.
+  #
+  # The logo is scaled from an 804x615 source.
+  logo_size: 104x80
+
+  # Header banner: height, and where the wordmark, the leaf and the page name
+  # sit in it.
+  banner_h: "120"
+  brand_x: "36"
+  leaf_x: "186"
+  page_title_x: "-36"
+
+  # The round header buttons (gear, Recent, undo, cart, +1, print) and the
+  # Done buttons: one tap target size, a radius of half it, and the three
+  # right-hand slots they occupy. The gaps are deliberate - 20 px from the
+  # screen edge and 40 px between buttons, double the edge margin, so a thumb
+  # aimed at one doesn't land on its neighbour. The boot spinner matches.
+  tap_target: "96"
+  tap_target_r: "48"
+  icon_x1: "-20"
+  icon_x2: "-156"
+  icon_x3: "-292"
+  spinner_arc: "10"
+
+  # Scanner reticle: the frame, and the corner bars pinned to it.
+  reticle_w: "600"
+  reticle_h: "380"
+  bracket_len: "100"
+  bracket_thick: "12"
+
+  # The centered text column (title / spinner / product name / stock pill) and
+  # the footer. status_group_dy and footer_dy are also what refresh_screen
+  # re-anchors to after every text change, so the two must agree.
+  text_col_w: 90%
+  status_group_dy: "60"
+  status_pad_row: "40"
+  footer_dy: "-32"
+
+  # Stock badge: a numeral in a white pill. The radius is half the height, so
+  # the ends stay round at any width, and the side padding is what keeps a
+  # single digit from rendering narrower than it is tall.
+  row_h: "72"
+  badge_r: "36"
+  badge_pad_x: "32"
+
+  # Countdown bar under the banner.
+  countdown_h: "10"
+
+  # Scan-mode picker. Unlike everything else in this profile, these are read
+  # by this screen's OWN mode-control-reterminal.yaml and not by the shared
+  # layout: this panel has the room to lay all four modes out at once and
+  # the Indicator does not, so each brings its own markup. Still tuned here,
+  # with the rest of the numbers. Three segments in one bar, and Inventory
+  # sitting apart from it.
+  mode_bar_w: "540"
+  mode_bar_h: "76"
+  mode_bar_r: "38"
+  mode_bar_x: "-110"
+  mode_seg_w: "180"
+  inventory_w: "200"
+  inventory_x: "280"
+
+  # Recent page: the rows box, each row's name label and its Undo button.
+  hist_box_align: CENTER
+  hist_box_y: "0"
+  hist_box_w: 86%
+  hist_label_w: 66%
+  hist_label_h: "50"
+  hist_btn_w: "180"
+  hist_btn_h: "64"
+  hist_btn_r: "32"
+  hist_pad_row: "10"
+
+  # Settings page. The column is sized to its content and clips its children,
+  # so it needs room for the knob overhang: knob_pad is how far each knob draws
+  # past its track, and the column pads for it at top and bottom - without that
+  # the last slider sat flush with the bottom edge and its knob came out flat.
+  settings_col_w: 80%
+  settings_pad_row: "28"
+  settings_spacer_h: "24"
+  slider_h: "40"
+  knob_pad: "16"
+  done_w: "320"
+  done_y: "-48"
+
+  # Font slots. LVGL's built-in montserrat_* come in one weight only, so the
+  # bold ones are pulled from Google Fonts in font: below.
+  font_title: font_bold_64      # the screen title
+  font_brand: montserrat_48     # "Basil" in the banner
+  font_page: montserrat_36      # the page name opposite it
+  font_body: montserrat_48      # product name / body text
+  font_label: montserrat_36     # section labels, Recent rows, stock numeral
+  font_footer: montserrat_32    # the footer line
+  font_mode: montserrat_32      # the scan-mode pill
+  font_value: font_bold_48      # a setting's current value
+  font_done: font_bold_48       # the Done buttons
+  font_repeat: font_bold_48     # the +1 button
+
+esphome:
+  min_version: 2026.10.0
+
+# --- ESP32-P4 -----------------------------------------------------------------
+esp32:
+  variant: esp32p4
+  flash_size: 32MB
+  cpu_frequency: 360MHz
+  # UNVERIFIED for production units: the community configs set this because
+  # early D1001s ship with pre-v3 P4 silicon. If the build or boot fails, try
+  # false.
+  engineering_sample: true
+  framework:
+    type: esp-idf
+    advanced:
+      enable_idf_experimental_features: true
+      execute_from_psram: false
+    sdkconfig_options:
+      CONFIG_ESP32P4_CACHE_L2_CACHE_SIZE_512KB: "y"
+
+psram:
+  speed: 200MHz
+
+# Powers the MIPI-DSI PHY.
+esp_ldo:
+  - channel: 3
+    voltage: 2.5V
+
+logger:
+  level: INFO
+  hardware_uart: USB_SERIAL_JTAG
+
+# Wi-Fi comes from the onboard ESP32-C6 over SDIO.
+esp32_hosted:
+  variant: ESP32C6
+  active_high: true
+  clk_pin: GPIO11
+  cmd_pin: GPIO6
+  d0_pin: GPIO7
+  d1_pin: GPIO8
+  d2_pin: GPIO9
+  d3_pin: GPIO10
+  reset_pin: GPIO13
+
+# --- Buses and IO expander ----------------------------------------------------
+i2c:
+  - id: lcd_i2c
+    sda:
+      number: GPIO37
+      ignore_strapping_warning: true
+    scl:
+      number: GPIO38
+      ignore_strapping_warning: true
+    frequency: 400kHz
+    scan: false
+  - id: misc_i2c
+    sda: GPIO20
+    scl: GPIO21
+    frequency: 400kHz
+    scan: false
+
+xl9535:
+  - id: expander
+    i2c_id: misc_i2c
+    address: 0x20
+
+# Expander lines that must be held on. internal: true keeps them out of MQTT
+# discovery.
+switch:
+  # UNVERIFIED pin numbers (from one community post): LCD power enables. If
+  # the backlight comes on but the panel stays black, these are the suspects.
+  - platform: gpio
+    id: lcd_power_en
+    internal: true
+    pin:
+      xl9535: expander
+      number: 0
+    restore_mode: ALWAYS_ON
+  - platform: gpio
+    id: lcd_power_en2
+    internal: true
+    pin:
+      xl9535: expander
+      number: 7
+    restore_mode: ALWAYS_ON
+  # Keeps the unit powered when it runs from its battery.
+  - platform: gpio
+    id: power_hold
+    internal: true
+    pin:
+      xl9535: expander
+      number: 10
+    restore_mode: ALWAYS_ON
+
+# --- Display, backlight, touch ------------------------------------------------
+display:
+  - platform: mipi_dsi
+    model: SEEED-RETERMINAL-D1001
+    id: d1001_display
+    update_interval: never
+    auto_clear_enabled: false
+
+output:
+  - platform: ledc
+    id: backlight_output
+    pin: GPIO14
+    frequency: 1220Hz
+
+light:
+  - platform: monochromatic
+    id: backlight
+    output: backlight_output
+    default_transition_length: 0s
+    gamma_correct: 1.0
+    restore_mode: ALWAYS_ON
+
+# The preset sets pins and calibration. If taps land mirrored or rotated after
+# changing ${rotation}, add a transform: here (swap_xy / mirror_x / mirror_y).
+touchscreen:
+  - platform: gsl3670
+    id: d1001_touchscreen
+    i2c_id: lcd_i2c
+    model: SEEED-RETERMINAL-D1001
+    on_release:
+      then:
+        - light.turn_on: backlight
+        - script.execute: screen_sleep
+
+# BOOT button on the back: wakes the screen like the Indicator's top button.
+binary_sensor:
+  - platform: gpio
+    id: wake_button
+    internal: true
+    pin:
+      number: GPIO35
+      inverted: true
+      mode:
+        input: true
+        pullup: true
+    on_press:
+      then:
+        - light.turn_on: backlight
+        - script.execute: screen_sleep
+
+# Regular text uses LVGL's built-in montserrat_32/36/48. Bold and icons come
+# from Google Fonts at compile time.
+font:
+  - file:
+      type: gfonts
+      family: Montserrat
+      weight: 700
+    id: font_bold_64
+    size: 64
+    bpp: 4
+    glyphs: " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"
+  - file:
+      type: gfonts
+      family: Montserrat
+      weight: 700
+    id: font_bold_48
+    size: 48
+    bpp: 4
+    glyphs: " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"
+  #   e8b8 = settings    e166 = undo    e854 = add_shopping_cart
+  #   e8b3 = history (Recent)    e8ad = print (label)
+  - file: "gfonts://Material+Symbols+Outlined"
+    id: font_icons
+    size: 56
+    bpp: 4
+    glyphs: ["\U0000e8b8", "\U0000e166", "\U0000e854", "\U0000e8b3",
+             "\U0000e8ad"]
+
+# The panel the shared lvgl: block draws on. Every page is in basil-hmi.yaml.
+# rotation and byte_order are facts about this panel, so they live here too.
+lvgl:
+  displays:
+    - d1001_display
+  rotation: ${rotation}
+  # Without this the panel shows red/green/blue swapped.
+  byte_order: little_endian
+
+# The one subscription that is this display's alone: follow the shared
+# result-screen time, whoever set it (this slider, the Indicator's, or a
+# retained value from before we booted). The other half of owns_result_sec.
+# ESPHome concatenates this list with basil-hmi.yaml's, so it is an extra
+# subscription alongside the shared ones, not a replacement for them.
+mqtt:
+  on_message:
+    - topic: ${result_sec_topic}
+      then:
+        - lambda: |-
+            int v = atoi(x.c_str());
+            if (v < 2 || v > 10) return;
+            if (v != id(result_sec_setting)) {
+              ESP_LOGI("basil", "Result screen time follows broker: %d s", v);
+              id(result_sec_setting) = v;
+            }
+        - script.execute: sync_settings_widgets

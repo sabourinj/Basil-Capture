@@ -1,0 +1,256 @@
+# =============================================================================
+# Scan-mode behaviour and page - SenseCAP Indicator D1
+# =============================================================================
+# A package, pulled in by basil-hmi.yaml as mode-${device}.yaml. It holds the
+# two things this screen's mode picker needs that the reTerminal's does not:
+# the page the pill opens, and the script that paints both of them.
+#
+# These live out here, and not in the shared file, because the two screens
+# have different widgets to paint. Everything else about scan mode is still
+# shared: the global, the MQTT topic, the handlers, and the reset to Consume
+# when the screen sleeps are all in basil-hmi.yaml and written once. Tapping a
+# row here publishes exactly what tapping a segment publishes over there, so
+# the Pi and the other display cannot tell which screen set the mode.
+# =============================================================================
+
+script:
+  # Repaint the pill and the page from scan_mode_idx. Called after a tap, when
+  # the page opens, and after a retained value arrives from the broker, so the
+  # two can't drift apart.
+  - id: sync_mode_widget
+    then:
+      - lambda: |-
+          int i = id(scan_mode_idx);
+          if (i < 0 || i > 3) i = 0;
+
+          static const char* const names[] = {
+            "Consume", "Opened", "Discard", "Inventory"};
+
+          // One row is filled at a time; the rest sink into the page, which
+          // is the header purple for exactly this reason - the same trick the
+          // reTerminal's bar plays with its trough. Every chosen chip looks
+          // the same, because that is what the app does: ModeButton fills the
+          // selected one SuccessGreen and sets its label in DeepPurple,
+          // whichever mode it happens to be. This file used to tint them per
+          // mode, which read as deliberate but matched nothing on the phone
+          // standing next to it.
+          lv_obj_t* rows[] = {id(btn_mode_0), id(btn_mode_1),
+                              id(btn_mode_2), id(btn_mode_3)};
+          lv_obj_t* labels[] = {id(lbl_mode_0), id(lbl_mode_1),
+                                id(lbl_mode_2), id(lbl_mode_3)};
+          for (int s = 0; s < 4; s++) {
+            bool on = (s == i);
+            lv_obj_set_style_bg_color(rows[s], lv_color_hex(${color_chip_on}), 0);
+            lv_obj_set_style_bg_opa(rows[s], on ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+            lv_obj_set_style_text_color(
+                labels[s],
+                lv_color_hex(on ? ${color_chip_on_text} : ${color_chip_off_text}), 0);
+          }
+
+          // The pill on the idle screen is the chosen row, moved - so it is
+          // always a chosen chip, and never needs the unselected treatment.
+          // Only its word changes.
+          lv_label_set_text(id(lbl_mode_open), names[i]);
+          // The name is centered in the pill with the chevron hanging off the
+          // right, so it has to be re-centered whenever its width changes:
+          // LVGL positions an object once at creation and lv_label_set_text()
+          // alone does not move it, which is the same trap refresh_screen's
+          // realign() exists for. "Inventory" is half again as wide as
+          // "Opened", so this one is visible from across the kitchen.
+          lv_obj_update_layout(id(btn_mode_open));
+          lv_obj_align(id(lbl_mode_open), LV_ALIGN_CENTER,
+                       ${mode_pill_label_x}, 0);
+
+lvgl:
+  pages:
+    # --- Scan mode page -------------------------------------------------------
+    # What the pill on the idle screen opens. Four rows, one per mode, named
+    # and nothing more - the whole row is the target, and at this size the
+    # name can be set in the body font rather than the 16 px the bar had to
+    # use.
+    #
+    # There is no Cancel. Tapping the highlighted row re-picks the mode that
+    # is already in force and closes, Done closes without touching it, and
+    # settings_autoclose takes the page down after 30 s - the same three ways
+    # out that Settings and Recent have.
+    - id: mode_page
+      bg_color: ${color_bg_dark}
+      bg_opa: COVER
+      widgets:
+        - obj:
+            align: TOP_MID
+            width: 100%
+            height: ${banner_h}
+            radius: 0
+            bg_color: ${color_bg_dark}
+            bg_opa: COVER
+            border_width: 0
+            pad_all: 0
+            scrollable: false
+            widgets:
+              - label:
+                  text: "Basil"
+                  x: ${brand_x}
+                  align: LEFT_MID
+                  text_color: ${color_text}
+                  text_font: ${font_brand}
+              - image:
+                  src: basil_leaf
+                  x: ${leaf_x}
+                  align: LEFT_MID
+              # The page name rides in the banner, opposite the wordmark,
+              # so the body below is nothing but content.
+              - label:
+                  text: "Scan mode"
+                  x: ${page_title_x}
+                  align: RIGHT_MID
+                  text_color: ${color_text_dim}
+                  text_font: ${font_page}
+        # The rows, in a flex column so the stack stays centered whatever the
+        # labels turn out to measure. Anchored below the banner rather than to
+        # the screen's center, because Done owns the bottom of the page.
+        - obj:
+            align: TOP_MID
+            y: ${mode_col_y}
+            width: ${mode_col_w}
+            height: SIZE_CONTENT
+            bg_opa: TRANSP
+            border_width: 0
+            pad_all: 0
+            scrollable: false
+            layout:
+              type: flex
+              flex_flow: column
+              flex_align_main: center
+              flex_align_cross: center
+              flex_align_track: center
+              pad_row: ${mode_pad_row}
+            widgets:
+              # Every row is the full width of the column: the whole strip is
+              # the target, not the words in it. Fills and text colors come
+              # from sync_mode_widget above and are never set here.
+              - button:
+                  id: btn_mode_0
+                  width: 100%
+                  height: ${mode_row_h}
+                  radius: ${mode_row_r}
+                  bg_color: ${color_chip_on}
+                  bg_opa: TRANSP
+                  border_width: 0
+                  shadow_width: 0
+                  pad_all: 0
+                  on_click:
+                    then:
+                      - lambda: 'id(scan_mode_idx) = 0;'
+                      - script.execute: sync_mode_widget
+                      - mqtt.publish:
+                          topic: ${scan_mode_topic}
+                          payload: "consume"
+                          retain: true
+                      - lvgl.page.show: main_page
+                  widgets:
+                    - label:
+                        id: lbl_mode_0
+                        text: "Consume"
+                        align: CENTER
+                        text_color: ${color_chip_off_text}
+                        text_font: ${font_row}
+              - button:
+                  id: btn_mode_1
+                  width: 100%
+                  height: ${mode_row_h}
+                  radius: ${mode_row_r}
+                  bg_color: ${color_chip_on}
+                  bg_opa: TRANSP
+                  border_width: 0
+                  shadow_width: 0
+                  pad_all: 0
+                  on_click:
+                    then:
+                      - lambda: 'id(scan_mode_idx) = 1;'
+                      - script.execute: sync_mode_widget
+                      - mqtt.publish:
+                          topic: ${scan_mode_topic}
+                          payload: "opened"
+                          retain: true
+                      - lvgl.page.show: main_page
+                  widgets:
+                    - label:
+                        id: lbl_mode_1
+                        text: "Opened"
+                        align: CENTER
+                        text_color: ${color_chip_off_text}
+                        text_font: ${font_row}
+              - button:
+                  id: btn_mode_2
+                  width: 100%
+                  height: ${mode_row_h}
+                  radius: ${mode_row_r}
+                  bg_color: ${color_chip_on}
+                  bg_opa: TRANSP
+                  border_width: 0
+                  shadow_width: 0
+                  pad_all: 0
+                  on_click:
+                    then:
+                      - lambda: 'id(scan_mode_idx) = 2;'
+                      - script.execute: sync_mode_widget
+                      - mqtt.publish:
+                          topic: ${scan_mode_topic}
+                          payload: "discard"
+                          retain: true
+                      - lvgl.page.show: main_page
+                  widgets:
+                    - label:
+                        id: lbl_mode_2
+                        text: "Discard"
+                        align: CENTER
+                        text_color: ${color_chip_off_text}
+                        text_font: ${font_row}
+              - button:
+                  id: btn_mode_3
+                  width: 100%
+                  height: ${mode_row_h}
+                  radius: ${mode_row_r}
+                  bg_color: ${color_chip_on}
+                  bg_opa: TRANSP
+                  border_width: 0
+                  shadow_width: 0
+                  pad_all: 0
+                  on_click:
+                    then:
+                      - lambda: 'id(scan_mode_idx) = 3;'
+                      - script.execute: sync_mode_widget
+                      - mqtt.publish:
+                          topic: ${scan_mode_topic}
+                          payload: "inventory"
+                          retain: true
+                      - lvgl.page.show: main_page
+                  widgets:
+                    - label:
+                        id: lbl_mode_3
+                        text: "Inventory"
+                        align: CENTER
+                        text_color: ${color_chip_off_text}
+                        text_font: ${font_row}
+        - button:
+            id: btn_mode_done
+            align: BOTTOM_MID
+            x: 0
+            y: ${mode_done_y}
+            width: ${done_w}
+            height: ${mode_done_h}
+            radius: ${mode_done_r}
+            bg_color: ${color_text}
+            bg_opa: COVER
+            border_width: 0
+            shadow_width: 0
+            on_click:
+              then:
+                - lvgl.page.show: main_page
+            widgets:
+              - label:
+                  text: "Done"
+                  align: CENTER
+                  text_color: ${color_badge_text}
+                  text_font: ${font_done}
