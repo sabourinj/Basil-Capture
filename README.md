@@ -49,7 +49,7 @@ pi/                     Raspberry Pi capture service (Python)
   requirements.txt
   setup.sh              installs deps, venv, input-group membership
   basil-capture.service systemd unit
-  web_admin.py          optional web GUI: branch switch, update, MQTT view
+  web_admin.py          optional web GUI: branch + service control, logs
   basil-capture-web.service  its systemd unit
 hmi/                    the displays' firmware - one config, two boards
   basil-hmi.yaml        everything both displays do: MQTT, state, every screen
@@ -135,10 +135,30 @@ the same chip — the app doesn't colour them individually, so neither does the
 scanner. A tint per mode read as deliberate but matched nothing on the phone
 sitting next to it.
 
-Those three are the only values here taken from the app to the digit. The rest
-of the palette is close to it but not identical, because these panels are
-backlit in a kitchen and the phone's pastels wash out: the app's `DeepPurple`
-body is `#5D3A50` against the display's `0x5A3A4E`.
+The whole palette now comes from the app's theme, not just the chips:
+`DeepPurple #5D3A50` for the body, `DarkerHeaderPurple #422939` for the banner
+and the offline screens, `SuccessGreen #A5D6A7`, `ErrorRed #EF9A9A`,
+`Color.LightGray #D3D3D3` for secondary text.
+
+**The ink flips with the background**, and it has to. The app only ever tints a
+*word* with its green and red, always pairing them with `DeepPurple` content —
+it never changes the screen colour at all. This display floods the whole body
+instead, because you read it from across a kitchen, so the same pairing matters
+more here rather than less: white on `#A5D6A7` is 1.64:1 and effectively
+invisible. `ink_for()` in `refresh_screen` picks white or `DeepPurple` from the
+background's luma, and `set_ink()` repaints the title, body, countdown bar and
+stock pill together. The pill inverts rather than follows — it's a shape, so on
+a pale screen it becomes the dark one with a white numeral.
+
+Deriving the ink rather than listing it per status means a colour added later
+can't forget to bring its ink. Worst contrast on any screen is 4.46:1 (the
+error screen, at a type size WCAG counts as large); the rest are 4.5:1 to
+13:1.
+
+Two colours have no app counterpart, because the phone has no offline queue and
+never colours a screen while it looks something up. `color_queued` and
+`color_scanning` are the display's own — toned to sit with the app's two rather
+than against them, since the app's green and red are Material 200s.
 
 **Inventory** sits apart from those three because it books
 nothing at all: a scan looks the product up and shows what it is and how many
@@ -258,25 +278,40 @@ journalctl -u basil-capture -f     # watch logs
 #### Optional: the web admin
 
 Switching branches on the Pi to try a build means SSH, which is tedious from a
-phone. `pi/web_admin.py` is a small page that shows the current branch and
-commit and offers branch switch, update, restart, plus the tail of the
-service log.
+phone. `pi/web_admin.py` is a small page in three parts, in the same app palette as
+the displays — so the thing on the shelf and the thing on your phone look like
+one product. **Branch Control** holds
+the branch, commit and path alongside the two things that change them —
+switch and update — because the details read as status rather than as the
+thing you were about to act on when they sat in a box of their own.
+**Service Control** is the two restarts. Below those sit the logs.
 
-It also watches the scanner over MQTT, so the page can say what the Pi is
+The page also watches the scanner over MQTT, so it can say what the Pi is
 actually doing and not only what it is running: the current scan mode, the
-screen now showing, the last item, the offline queue, and whether the broker
-still believes the Pi is online. **Live MQTT log** is the running tail of
-every message on the `basil/capture/` topics, newest first, with retained
-ones marked — usually enough to see why a display is showing the wrong thing
+screen now showing, the last item, the offline queue, and **Service status** —
+the capture service as the broker sees it, through the birth and Last Will
+messages rather than through systemd, since this page deliberately doesn't
+reach into the service it can restart. A Pi that lost power still reads
+`online` until the broker gives up on its keepalive.
+
+**The two logs are tabs, and both start closed.** Opening one starts it
+following along; clicking it again closes it, and at most one is ever on
+screen. Closed costs nothing, which is the point: the service log shells out
+to `journalctl` and the MQTT log renders a couple of hundred messages, and
+the index used to pay for the first of those on every single load to show
+forty lines nobody had asked for. The MQTT tab is the running tail of every
+message on the `basil/capture/` topics, newest first, with retained ones
+marked — usually enough to see why a display is showing the wrong thing
 without attaching a broker client of your own.
 
-Both update themselves a couple of times a second, without reloading the
-page: a few lines of inline JavaScript poll `/state`, which answers out of
-memory and asks the page which fragments it actually shows, so the index
-isn't handed the whole log to throw away. The git panel and the service log
-are not live — they answer questions nobody asks twice a second, and each
-one costs a subprocess. With JavaScript off, everything still renders; it
-just needs a reload.
+The scanner panel and whichever log is open update themselves a couple of
+times a second without reloading: a few lines of inline JavaScript poll
+`/state`, which answers out of memory and is told which fragments the page
+wants right now, so a closed tab is never rendered. The git panel is not
+live — the branch and the commit are answers to questions nobody asks twice
+a second. `/mqtt` was a page of its own once and still works; it redirects to
+the index with that tab open. With JavaScript off the page still renders and
+the controls still work, but the logs stay closed.
 
 It reuses the `mqtt:` section the scanner already uses, under its own client
 id (`-web`), and only ever subscribes: it publishes nothing, announces

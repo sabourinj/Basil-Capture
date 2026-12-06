@@ -111,21 +111,30 @@ substitutions:
   print_topic: basil/capture/print_label
 
   # --- Basil brand palette ---------------------------------------------------
-  # Close to the app's but not identical: these were picked for a backlit
-  # panel in a kitchen, where the phone's pastels wash out. The app's own
-  # DeepPurple is 0x5D3A50 against this 0x5A3A4E, its DarkerHeaderPurple
-  # 0x422939 against this 0x3A2130. The mode chips below are the exception -
-  # those ARE the app's values, to the digit.
-  color_bg: "0x5A3A4E"        # deep purple body
-  color_bg_dark: "0x3A2130"   # darker header/offline purple
-  color_success: "0x6FB06B"   # Basil mint-forward green (readable on dark)
-  color_error: "0xC0392B"     # error red
+  # Taken from the app's theme (Basil/app/.../ui/theme/Color.kt), not chosen
+  # here. Everything with an app name beside it is that value to the digit.
+  color_bg: "0x5D3A50"        # app DeepPurple: the body, everywhere
+  color_bg_dark: "0x422939"   # app DarkerHeaderPurple: banner and offline
+  color_success: "0xA5D6A7"   # app SuccessGreen
+  color_error: "0xEF9A9A"     # app ErrorRed
+  color_text: "0xFFFFFF"      # app Color.White
+  color_text_dim: "0xD3D3D3"  # app Color.LightGray: secondary text
+  # The app pairs its two pale colors with DeepPurple content wherever it
+  # uses them - a SuccessGreen chip has a DeepPurple label, an ErrorRed
+  # button has DeepPurple text. This display floods a whole screen with them
+  # instead of tinting a word, so the same pairing matters more here, not
+  # less: white on 0xA5D6A7 is about 1.9:1 and unreadable across a kitchen.
+  # ink_for() in refresh_screen picks between this and color_text.
+  color_ink_dark: "0x5D3A50"  # app DeepPurple, used as ink on a pale screen
+  color_badge_text: "0x5D3A50" # the same ink, inside the stock pill
+
+  # No app counterpart: the phone has no queue and never colors a whole
+  # screen while it looks something up. These are the display's own, but
+  # toned to sit with the two above rather than against them - the app's
+  # green and red are Material 200s, so the amber is the Material 200 amber.
   color_scanning: "0x8E6C88"  # muted purple-lavender for "looking up"
-  color_queued: "0xC98A2C"    # amber: saved to the Pi's queue, not yet in Grocy
+  color_queued: "0xFFCC80"    # saved to the Pi's queue, not yet in Grocy
   color_bracket: "0xC9B8C4"   # scanner reticle lavender-grey
-  color_text: "0xFFFFFF"      # primary white text
-  color_text_dim: "0xC9B8C4"  # secondary lavender-grey text (dark bgs only)
-  color_badge_text: "0x3A2130" # numeral inside the white stock badge
 
   # Mode chips, lifted verbatim from the app's ModeButton
   # (Basil/app/src/main/java/com/basil/grocyscanner/ui/ConfigScreens.kt): the
@@ -545,6 +554,36 @@ script:
             else         lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
           };
 
+          // What reads on a given screen color. The app's SuccessGreen and
+          // ErrorRed are pale - it only ever tints a word with them, always
+          // pairing them with DeepPurple content - while this display floods
+          // the whole body. White on 0xA5D6A7 is about 1.9:1, so the ink has
+          // to flip with the background or a success screen is a blank.
+          //
+          // Derived rather than listed per status, so a color added later
+          // cannot forget to bring its ink. Rec. 601 luma is far more than
+          // precise enough to choose between exactly two.
+          auto ink_for = [](uint32_t bg) -> uint32_t {
+            uint32_t r = (bg >> 16) & 0xFF, g = (bg >> 8) & 0xFF, b = bg & 0xFF;
+            uint32_t luma = (r * 299 + g * 587 + b * 114) / 1000;
+            return luma > 140 ? ${color_ink_dark} : ${color_text};
+          };
+
+          // Everything that sits ON the body color, repainted together. The
+          // stock pill inverts rather than following: it is a shape, so on a
+          // pale screen it becomes the dark one and its numeral goes white.
+          auto set_ink = [&](uint32_t bg) {
+            uint32_t ink = ink_for(bg);
+            lv_obj_set_style_text_color(id(lbl_title), lv_color_hex(ink), 0);
+            lv_obj_set_style_text_color(id(lbl_body), lv_color_hex(ink), 0);
+            lv_obj_set_style_bg_color(id(countdown_bar), lv_color_hex(ink), 0);
+            lv_obj_set_style_bg_color(id(stock_badge), lv_color_hex(ink), 0);
+            lv_obj_set_style_text_color(
+                id(lbl_badge),
+                lv_color_hex(ink == (uint32_t) ${color_text}
+                             ? ${color_badge_text} : ${color_text}), 0);
+          };
+
           // The top-right slot holds either "Settings" (idle) or "Undo" (a
           // success the Pi can undo) - never both, and nothing while scanning,
           // on errors, or while the Pi is offline. The cart button to its left
@@ -620,6 +659,7 @@ script:
           auto simple_screen = [&](uint32_t bg, const char* title,
                                    const char* body, const char* footer) {
             lv_obj_set_style_bg_color(id(bg_panel), lv_color_hex(bg), 0);
+            set_ink(bg);
             show(id(reticle), false);
             set_header_buttons(false, false, false, false, false);
             lv_label_set_text(id(lbl_title), title);
@@ -671,6 +711,7 @@ script:
           if (s == "idle" || s.empty()) {
             ESP_LOGI("basil", "render: idle (Ready to Scan)");
             lv_obj_set_style_bg_color(id(bg_panel), lv_color_hex(${color_bg}), 0);
+            set_ink(${color_bg});
             show(id(reticle), true);
             set_header_buttons(true, false, false, false, false);
             lv_label_set_text(id(lbl_title), "Ready to Scan");
@@ -701,6 +742,7 @@ script:
           ESP_LOGI("basil", "render: %s | title='%s' badge='%s'",
                    s.c_str(), title.c_str(), badge.c_str());
           lv_obj_set_style_bg_color(id(bg_panel), lv_color_hex(color), 0);
+          set_ink(color);
           show(id(reticle), false);
           // "found" is Inventory's result: nothing was booked, so there is
           // nothing to undo or repeat - just the cart and the label.

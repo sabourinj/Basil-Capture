@@ -300,45 +300,69 @@ ACTIONS = {
 STYLE = """
 :root { color-scheme: dark; }
 body { margin:0; padding:1.5rem; font:16px/1.5 system-ui,sans-serif;
-       background:#5A3A4E; color:#fff; }
+       background:#5D3A50; color:#fff; }
 main { max-width:40rem; margin:0 auto; }
+/* A card's own title: smaller and quieter than the page's, because it
+   names a group of controls rather than the page. */
+h2 { font-size:.95rem; font-weight:600; letter-spacing:.03em;
+     text-transform:uppercase; color:#D3D3D3; margin:0 0 .75rem; }
 h1 { font-size:1.5rem; margin:0 0 1rem; display:flex; align-items:center;\n     gap:.6rem; }\n.logo { height:2.5rem; width:auto; }
-.card { background:#3A2130; border-radius:12px; padding:1rem 1.25rem;
+.card { background:#422939; border-radius:12px; padding:1rem 1.25rem;
         margin-bottom:1rem; }
 dl { display:grid; grid-template-columns:auto 1fr; gap:.25rem 1rem; margin:0; }
-dt { color:#C9B8C4; } dd { margin:0; word-break:break-word; }
+dt { color:#D3D3D3; } dd { margin:0; word-break:break-word; }
 button, select { font:inherit; padding:.6rem 1rem; border-radius:999px;
                  border:0; }
-button { background:#fff; color:#3A2130; font-weight:600; cursor:pointer; }
+button { background:#fff; color:#5D3A50; font-weight:600; cursor:pointer; }
 button.secondary { background:#8E6C88; color:#fff; }
-select { flex:1 1 12rem; min-width:0; background:#5A3A4E; color:#fff; }
+select { flex:1 1 12rem; min-width:0; background:#5D3A50; color:#fff; }
 /* Inline so the three action buttons sit in a row; the branch picker is a
    card of its own, so it gets the dropdown and its button on one line, and
    wraps them on a narrow phone rather than overflowing. */
 form { display:inline; }
 form.card { display:flex; gap:.5rem; align-items:center; flex-wrap:wrap; }
+/* The branch picker shares a row with Update this branch, so it is a flex
+   row of its own that grows: the select takes the slack, and on a narrow
+   phone the whole thing wraps instead of overflowing. */
+form.picker { display:flex; gap:.5rem; align-items:center; flex-wrap:wrap;
+              flex:1 1 20rem; min-width:0; }
 .row { display:flex; gap:.5rem; flex-wrap:wrap; }
 /* An outcome is a sentence, not a terminal dump: no inner pre box, but
    pre-wrap so git's own line breaks survive. */
 .msg, .err { white-space:pre-wrap; }
-.msg { background:#6FB06B; color:#13240f; }
-.err { background:#C0392B; color:#fff; }
-.warn { color:#C98A2C; }
-.hint { color:#C9B8C4; font-size:14px; margin:-.5rem 0 1rem; }
-pre { background:#2a1824; padding:.75rem; border-radius:8px; overflow:auto;
+/* The app's two pale fills, with the app's DARKER purple as ink rather than
+   DeepPurple. The displays use DeepPurple on these, but their error title is
+   large type where 4.46:1 is fine; this banner is a 16px sentence, where the
+   bar is 4.5 and 4.46 misses it. Same pairing, the other end of it. */
+.msg { background:#A5D6A7; color:#422939; }
+.err { background:#EF9A9A; color:#422939; }
+.warn { color:#FFCC80; }
+.hint { color:#D3D3D3; font-size:14px; margin:-.5rem 0 1rem; }
+pre { background:#32202D; padding:.75rem; border-radius:8px; overflow:auto;
       font-size:12px; max-height:18rem; }
 /* flex:1 so it shares the login card's row with the Unlock button rather
    than pushing it onto a line of its own. */
 a { color:#fff; }
 .log { font-size:12px; font-family:ui-monospace,monospace; }
-.ev { padding:.4rem 0; border-top:1px solid #5A3A4E; }
+.ev { padding:.4rem 0; border-top:1px solid #5D3A50; }
 .ev:first-child { border-top:0; padding-top:0; }
-.evhead { color:#C9B8C4; }
+.evhead { color:#D3D3D3; }
 /* break-all, not break-word: a payload is one long JSON token with no
    spaces to break at, and it must not push the page sideways. */
 .evbody { word-break:break-all; margin-top:.1rem; }
 input[type=password] { font:inherit; padding:.6rem; border-radius:8px;
                        border:0; flex:1 1 12rem; min-width:0; }
+/* The two logs share one card: a tab strip, and a panel that stays closed
+   until it is asked for. Closed is the default on purpose - the service log
+   costs a journalctl on the Pi and the MQTT log costs a couple of hundred
+   rendered messages, and neither is worth paying for on a page you opened
+   to press a button. */
+.tabs { display:flex; gap:.5rem; flex-wrap:wrap; }
+.tab { background:#5D3A50; color:#fff; font-weight:600; }
+.tab[aria-expanded=true] { background:#fff; color:#5D3A50; }
+.panel { margin-top:1rem; }
+.panel[hidden] { display:none; }
+.panel pre { margin:0; max-height:22rem; }
 """
 
 
@@ -355,15 +379,21 @@ POLL_MS = 2000
 # error where the panel was - the next poll puts it right.
 POLL_JS = """
 (function () {
-  // Ask only for what this page actually shows: the index has no log, and
-  // rendering 200 messages it would throw away is the expensive part.
-  var ids = ['scanner', 'scanner_plain', 'log'].filter(function (i) {
-    return document.getElementById(i);
-  });
-  if (!ids.length) return;
+  // What this page wants RIGHT NOW, re-read every tick rather than once at
+  // load: the log panels open and close, and a closed one has to cost
+  // nothing. The scanner panel is always live; at most one log is.
+  function wanted() {
+    var ids = [];
+    if (document.getElementById('scanner')) ids.push('scanner');
+    var open = document.querySelector('.panel:not([hidden])');
+    if (open) ids.push(open.id);
+    return ids;
+  }
   var busy = false;
   async function tick() {
     if (busy || document.hidden) return;
+    var ids = wanted();
+    if (!ids.length) return;
     busy = true;
     try {
       var r = await fetch('/state?ids=' + ids.join(','), {cache: 'no-store'});
@@ -377,8 +407,33 @@ POLL_JS = """
     } catch (e) { /* see above */ }
     busy = false;
   }
+  // A tab opens its own panel and closes the other, so one log is on screen
+  // at most, and clicking the open one closes it again - back to the state
+  // the page loads in. tick() reads the result rather than being told.
+  document.addEventListener('click', function (e) {
+    var tab = e.target && e.target.closest && e.target.closest('.tab');
+    if (!tab) return;
+    var opening = tab.getAttribute('aria-expanded') !== 'true';
+    var tabs = document.querySelectorAll('.tab');
+    for (var i = 0; i < tabs.length; i++) {
+      var mine = (tabs[i] === tab) && opening;
+      tabs[i].setAttribute('aria-expanded', mine ? 'true' : 'false');
+      var panel = document.getElementById(tabs[i].getAttribute('aria-controls'));
+      if (panel) panel.hidden = !mine;
+    }
+    // Fill it now; waiting for the next beat shows an empty box first.
+    if (opening) tick();
+  });
   setInterval(tick, %d);
   document.addEventListener('visibilitychange', tick);
+  // ?tab=mqtt or ?tab=service opens one on load - an explicit request, not
+  // a default. /mqtt redirects here with it, so old bookmarks still land on
+  // the log they meant.
+  var want = new URLSearchParams(location.search).get('tab');
+  if (want) {
+    var t = document.querySelector('.tab[data-tab="' + want + '"]');
+    if (t) t.click();
+  }
 })();
 """ % POLL_MS
 
@@ -460,7 +515,7 @@ def ago(ts):
     return f"{secs // 3600}h ago"
 
 
-def scanner_inner(tap, link=True):
+def scanner_inner(tap):
     """What the scanner is doing, from the broker rather than from here.
 
     The whole card is about a service this one deliberately knows nothing
@@ -485,9 +540,13 @@ def scanner_inner(tap, link=True):
     else:
         note = ""
 
-    # The retained availability topic says what the broker last heard, which
-    # after a power cut is "online" for a Pi that is anything but - so it is
-    # labelled as the broker's opinion, not as the truth.
+    # This is the capture service - the same one Service Control restarts -
+    # reported through its MQTT birth and Last Will rather than through
+    # systemd, because this page deliberately does not reach into it. Close
+    # enough to call it the service's status, with one caveat worth keeping
+    # in the tooltip: it is the retained value the broker last heard, so a Pi
+    # that lost power reads "online" until the broker gives up on its
+    # keepalive.
     if s["available"] is None:
         avail = "&mdash;"
     elif s["online"]:
@@ -498,25 +557,33 @@ def scanner_inner(tap, link=True):
     seen = ago(s["at"])
     last = dash(s["last"]) + (f" <span class=hint>· {html.escape(seen)}</span>"
                               if seen else "")
-    more = ("<p class=hint style='margin:.5rem 0 0'>"
-            "<a href='/mqtt'>Live MQTT log &rarr;</a></p>") if link else ""
     return (f"<dl><dt>Mode</dt><dd>{dash(s['mode_name'])}</dd>"
             f"<dt>Screen</dt><dd>{dash(s['status_name'])}</dd>"
             f"<dt>Last item</dt><dd>{last}</dd>"
             f"<dt>Queued</dt><dd>{dash(s['queue'])}</dd>"
-            f"<dt>Broker says</dt><dd>{avail}{note}</dd></dl>"
-            f"{more}")
+            "<dt title='What the broker last heard from the capture "
+            "service: its birth message, or its Last Will if it dropped'>"
+            f"Service status</dt><dd>{avail}{note}</dd></dl>")
 
 
-def capture_card(tap, link=True):
+def capture_card(tap):
     """The scanner panel, wrapped in the element the poll replaces.
 
-    Two ids, because the log page's copy of the panel must not grow a link
-    to the page it is already on: /state returns both, and each page owns
-    exactly one of them.
+    One id now: the MQTT log used to be a page of its own and this panel
+    carried a link to it, which the copy on that page had to be rendered
+    without. Both logs are tabs on this page, so there is one of everything.
     """
-    el = "scanner" if link else "scanner_plain"
-    return f"<div class=card id={el}>{scanner_inner(tap, link)}</div>"
+    return f"<div class=card id=scanner>{scanner_inner(tap)}</div>"
+
+
+def svclog_inner(service):
+    """The service's last lines. Inner HTML only, like log_inner below.
+
+    Only ever reached while its tab is open. It shells out to journalctl,
+    which is the whole reason the panel starts closed: the index used to pay
+    for this on every single load, to show forty lines nobody had asked for.
+    """
+    return f"<pre>{html.escape(service_log(service))}</pre>"
 
 
 def log_inner(tap):
@@ -534,27 +601,9 @@ def log_inner(tap):
                     f"<div class=evbody>{html.escape(e['payload'])}</div></div>")
     if rows:
         return "".join(rows)
-    return ("<strong>MQTT log</strong>"
-            "<p class=hint style='margin:.5rem 0 0'>Nothing yet. Retained "
-            "state arrives the moment the broker answers; everything else "
-            "appears as it happens.</p>")
-
-
-def mqtt_page(tap, token):
-    """The live tail. Its own page so the index doesn't have to reload - and
-    doesn't have to re-run a git fetch and a journalctl - every few seconds."""
-    out = [capture_card(tap, link=False)]
-    if tap is None:
-        return page("".join(out) + "<p><a href='/'>&larr; Back</a></p>")
-
-    out.append(f"<div class='card log' id=log>{log_inner(tap)}</div>")
-    out.append(f"<p class=hint>Newest first, the last {tap.capacity} "
-               "messages, held in memory only. <b>R</b> marks a retained "
-               "message - state the broker was already holding, not "
-               "something that just happened. New ones appear on their own; "
-               "with JavaScript off, reload for them.</p>")
-    out.append("<p><a href='/'>&larr; Back</a></p>")
-    return page("".join(out), live=True)
+    return ("<p class=hint style='margin:0'>Nothing yet. Retained state "
+            "arrives the moment the broker answers; everything else appears "
+            "as it happens.</p>")
 
 
 def main_page(cfg, token, message=None, error=None):
@@ -576,13 +625,6 @@ def main_page(cfg, token, message=None, error=None):
     dirty = " <span class=warn>· uncommitted changes</span>" if st["dirty"] else ""
 
     out.append(capture_card(Handler.tap))
-    out.append("<div class=card><dl>"
-               f"<dt>Branch</dt><dd>{html.escape(st['branch'])}{drift}{dirty}</dd>"
-               f"<dt>Commit</dt><dd>{html.escape(st['commit'])}</dd>"
-               f"<dt>Updated</dt><dd>{html.escape(st['when'])}</dd>"
-               f"<dt>Path</dt><dd>{html.escape(st['repo'])}</dd>"
-               f"<dt>Checked</dt><dd>{checked_line(st)}</dd>"
-               "</dl></div>")
 
     hidden = f"<input type=hidden name=token value='{html.escape(token)}'>"
     options = "".join(
@@ -590,32 +632,73 @@ def main_page(cfg, token, message=None, error=None):
         f"{' selected' if b == st['branch'] else ''}>{html.escape(b)}"
         f"{' · local only' if b in st.get('local_only', ()) else ''}</option>"
         for b in st["branches"])
-    out.append(f"<form class=card method=post action='/act'>{hidden}"
-               f"<input type=hidden name=action value=checkout>"
-               f"<select name=branch>{options}</select>"
-               "<button>Switch branch</button></form>")
 
-    out.append("<div class='card row'>")
-    for action, label, cls in (("pull", "Update this branch", ""),
-                               ("restart", "Restart service", "secondary"),
-                               ("restart_web", "Restart web server", "secondary")):
+    # Which commit is checked out, and the two things you can do about it,
+    # in one card: the details were a box of their own above the controls
+    # that change them, which read as status rather than as the thing you
+    # were about to act on.
+    out.append("<div class=card><h2>Branch Control</h2><dl>"
+               f"<dt>Branch</dt><dd>{html.escape(st['branch'])}{drift}{dirty}</dd>"
+               f"<dt>Commit</dt><dd>{html.escape(st['commit'])}</dd>"
+               f"<dt>Updated</dt><dd>{html.escape(st['when'])}</dd>"
+               f"<dt>Path</dt><dd>{html.escape(st['repo'])}</dd>"
+               f"<dt>Checked</dt><dd>{checked_line(st)}</dd></dl>"
+               "<div class=row style='margin-top:1rem'>"
+               f"<form class=picker method=post action='/act'>{hidden}"
+               "<input type=hidden name=action value=checkout>"
+               f"<select name=branch>{options}</select>"
+               "<button>Switch branch</button></form>"
+               f"<form method=post action='/act'>{hidden}"
+               "<input type=hidden name=action value=pull>"
+               "<button>Update this branch</button></form>"
+               "</div>"
+               "<p class=hint style='margin:.75rem 0 0'>This page asks GitHub "
+               "what is new each time it loads, so reload it to check again. "
+               "Update this branch brings those commits down. Neither "
+               "switching nor updating takes effect until the service "
+               "restarts.</p></div>")
+
+    out.append("<div class=card><h2>Service Control</h2><div class=row>")
+    for action, label in (("restart", "Restart service"),
+                          ("restart_web", "Restart web server")):
         out.append(f"<form method=post action='/act'>{hidden}"
                    f"<input type=hidden name=action value={action}>"
-                   f"<button class='{cls}'>{label}</button></form>")
-    out.append("</div>")
-    out.append("<p class=hint>This page asks GitHub what is new each time it "
-               "loads, so reload it to check again. Update this branch brings "
-               "those commits down. Switching or updating does not take "
-               "effect until you restart the service - and an update to this "
-               "page itself until you restart the web server, which takes a "
-               "few seconds and comes back on its own.</p>")
+                   f"<button class=secondary>{label}</button></form>")
+    out.append("</div><p class=hint style='margin:.75rem 0 0'>Restart service "
+               "is what picks up a branch switch or an update. An update to "
+               "this page itself needs the web server, which takes a few "
+               "seconds and comes back on its own.</p></div>")
 
-    out.append("<div class=card><strong>Service log</strong><pre>"
-               f"{html.escape(service_log(cfg['service']))}</pre></div>")
-    # Live only for the scanner panel: the branch, the commit and the
-    # service log are answers to questions nobody asks twice a second, and
-    # each one costs a subprocess.
-    return page("".join(out), live=Handler.tap is not None)
+    # Both logs live behind one tab strip, and both start closed - the page
+    # renders neither, so a load costs no journalctl and no message render.
+    # Opening a tab starts it following along; clicking it again closes it.
+    tabs = ["<button class=tab type=button data-tab=service "
+            "aria-controls=svclog aria-expanded=false>Service log</button>"]
+    panels = ["<div class=panel id=svclog hidden></div>"]
+    if Handler.tap is not None:
+        tabs.append("<button class=tab type=button data-tab=mqtt "
+                    "aria-controls=log aria-expanded=false>MQTT log</button>")
+        panels.append("<div class='panel log' id=log hidden></div>")
+    held = Handler.tap.capacity if Handler.tap is not None else 0
+    note = ("Both start closed, and a closed one costs nothing: the service "
+            "log shells out to journalctl and the MQTT log renders the last "
+            f"{held} messages held in memory. Open one and it keeps up on "
+            "its own. <b>R</b> marks a retained MQTT message - state the "
+            "broker was already holding, not something that just happened."
+            if Handler.tap is not None else
+            "The log starts closed, and a closed one costs nothing: it "
+            "shells out to journalctl only while it is open. Open it and it "
+            "keeps up on its own.")
+    # The note sits inside the card, under the panels, where the other two
+    # cards keep theirs - a hint floating below the box read as a caption on
+    # the page rather than on the thing it explains.
+    out.append(f"<div class=card><div class=tabs>{''.join(tabs)}</div>"
+               f"{''.join(panels)}"
+               f"<p class=hint style='margin:.75rem 0 0'>{note}</p></div>")
+
+    # The branch, the commit and the fetch are answers to questions nobody
+    # asks twice a second, so they still only change on a reload.
+    return page("".join(out), live=True)
 
 
 # ----------------------------------------------------------------------- server
@@ -732,16 +815,17 @@ class Handler(BaseHTTPRequestHandler):
         """
         tap = self.tap
         query = parse_qs(self.path.partition("?")[2])
-        wanted = set(query.get("ids", ["scanner,scanner_plain,log"])[0]
-                     .split(","))
+        wanted = set(query.get("ids", ["scanner"])[0].split(","))
         builders = {
-            "scanner": lambda: scanner_inner(tap),
-            "scanner_plain": lambda: scanner_inner(tap, link=False),
-            "log": lambda: log_inner(tap),
+            "scanner": lambda: scanner_inner(tap) if tap else None,
+            "log": lambda: log_inner(tap) if tap else None,
+            # Not gated on the tap: journalctl is exactly what you want to
+            # read when MQTT is the thing that is broken.
+            "svclog": lambda: svclog_inner(self.cfg["service"]),
         }
         body = json.dumps({
-            name: build() if tap else None
-            for name, build in builders.items() if name in wanted
+            name: build() for name, build in builders.items()
+            if name in wanted
         }).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -779,8 +863,12 @@ class Handler(BaseHTTPRequestHandler):
             self._send_state()
             return
         if path == "/mqtt":
-            # No git here on purpose: this is the page that keeps polling.
-            self._send(mqtt_page(self.tap, self._cookie_token()))
+            # It was a page of its own once. Keep the address working: an
+            # old bookmark lands on the index with that tab already open.
+            self.send_response(302)
+            self.send_header("Location", "/?tab=mqtt")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
             return
         if self.path == "/?restarting=1":
             # Served by the process that is seconds from exiting; by the time
