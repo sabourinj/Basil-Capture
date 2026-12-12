@@ -25,6 +25,14 @@ Added for the "add to shopping list" button:
   (`product.id`). If that lookup fails there is no id, and the Indicator never
   shows the button.
 
+Added for leftovers (Basil's Scan screen creates them, one product each,
+flagged with the `leftover` checkbox userfield on products):
+  GET    /userfields/products/{productId}  -> {"leftover": "1", ...}
+  DELETE /objects/products/{productId}     -> 204
+  When a consume takes the last of a flagged product, the product is deleted
+  quietly. That consume then offers no Undo (there is nothing left to put the
+  stock back on) and no "add to shopping list" (nobody buys leftovers).
+
 Thread safety: the undo runs on an MQTT worker thread while the main loop may be
 consuming, and requests.Session isn't documented as thread-safe, so every HTTP
 call goes through one lock.
@@ -100,6 +108,8 @@ class GrocyClient:
                 print("  warning: consume response had no transaction_id; "
                       "no undo will be offered for this scan", file=sys.stderr)
             name, remaining, product_id = self._product_details(barcode)
+            if remaining == 0 and product_id and self._delete_if_leftover(product_id):
+                transaction_id, product_id = None, None
             return name, consumed, remaining, transaction_id, product_id
 
         if r.status_code == 400:
@@ -290,6 +300,35 @@ class GrocyClient:
 
         raise GrocyError(f"HTTP {r.status_code}", f"Error {r.status_code}",
                          server_side=True)
+
+    def _delete_if_leftover(self, product_id):
+        """Delete a product flagged `leftover` once it's eaten; True if it went.
+
+        Best effort and silent: any failure leaves the product in place (Basil
+        sweeps up eaten leftovers on its next sync anyway).
+        """
+        pid = quote(str(product_id), safe="")
+        try:
+            with self._lock:
+                r = self.session.get(f"{self.base_url}/userfields/products/{pid}",
+                                     timeout=self.timeout)
+            if r.status_code != 200:
+                return False
+            flag = str((r.json() or {}).get("leftover") or "").strip().lower()
+            if flag not in ("1", "1.0", "true"):
+                return False
+            with self._lock:
+                r = self.session.delete(f"{self.base_url}/objects/products/{pid}",
+                                        timeout=self.timeout)
+            if r.status_code in (200, 204):
+                print(f"  leftover product {product_id} finished; deleted it")
+                return True
+            print(f"  warning: couldn't delete finished leftover {product_id}: "
+                  f"HTTP {r.status_code}", file=sys.stderr)
+        except (requests.RequestException, ValueError, AttributeError) as e:
+            print(f"  warning: couldn't check leftover {product_id}: {e}",
+                  file=sys.stderr)
+        return False
 
     @staticmethod
     def _transaction_id(bookings):
