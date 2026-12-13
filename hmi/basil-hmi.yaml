@@ -241,6 +241,39 @@ image:
     resize: ${logo_size}
     type: RGB565
     transparency: alpha_channel
+  # The same sprig cut into its leaves (from the app's drawables), so the main
+  # banner's can sway one leaf at a time - see leaf_gust. Every piece is the
+  # whole logo's canvas, so they stack edge to edge into the full sprig.
+  - platform: file
+    file: basil_leaf_top_left.png
+    id: leaf_top_left
+    resize: ${logo_size}
+    type: RGB565
+    transparency: alpha_channel
+  - platform: file
+    file: basil_leaf_top.png
+    id: leaf_top
+    resize: ${logo_size}
+    type: RGB565
+    transparency: alpha_channel
+  - platform: file
+    file: basil_leaf_right.png
+    id: leaf_right
+    resize: ${logo_size}
+    type: RGB565
+    transparency: alpha_channel
+  - platform: file
+    file: basil_leaf_bottom_left.png
+    id: leaf_bottom_left
+    resize: ${logo_size}
+    type: RGB565
+    transparency: alpha_channel
+  - platform: file
+    file: basil_leaf_core.png
+    id: leaf_core
+    resize: ${logo_size}
+    type: RGB565
+    transparency: alpha_channel
 
 # --- MQTT: the Pi's status topics -------------------------------------------
 # No native HA "api:" block on purpose - the displays are driven purely by the
@@ -362,6 +395,12 @@ mqtt:
                      id(scan_body).state.c_str(), id(scan_badge).state.c_str(),
                      id(result_ms));
         - script.execute: refresh_screen
+        # A successful scan sends a gust through the banner's sprig.
+        - if:
+            condition:
+              lambda: 'return id(scan_status).state == "success";'
+            then:
+              - script.execute: leaf_gust
         # Wake the backlight for any active status (scanning/success/error).
         # An "idle" message deliberately does NOT wake a dark screen - it only
         # (re)starts the sleep countdown below.
@@ -845,6 +884,61 @@ script:
                             payload: "consume"
                             retain: true
 
+  # A gust through the banner's sprig, as the app's header sends one when its
+  # leaf is tapped: each leaf leans downwind and swings on its own, the gust
+  # reaching it a beat after the last, rising and dying away over 3.2 s. The
+  # numbers are the app's (BasilHeader.kt). LVGL can only turn an image in its
+  # own plane, so the app's leaf turning over in the wind is left out. A new
+  # gust starts over from calm.
+  - id: leaf_gust
+    then:
+      - lambda: |-
+          lv_obj_t* sprig = id(img_leaf);
+          lv_anim_del(sprig, nullptr);
+          lv_anim_t a;
+          lv_anim_init(&a);
+          lv_anim_set_var(&a, sprig);
+          lv_anim_set_exec_cb(&a, [](void* obj, int32_t v) {
+            // Where each leaf joins the stem (as a fraction of the sprig),
+            // its lean, its swing, how many swings in a gust, where in a swing
+            // it starts, and how late the gust reaches it. Back to front, the
+            // order of img_leaf's children; the wind comes from the left.
+            struct Leaf { float bx, by, lean, sway, cycles, phase, delay; };
+            static const Leaf leaves[4] = {
+              {0.373f, 0.585f,  6.0f,  9.0f, 6.5f, 0.0f, 0.00f},  // top left
+              {0.417f, 0.626f,  5.0f, 11.0f, 8.0f, 1.3f, 0.08f},  // top
+              {0.442f, 0.715f, -1.0f,  7.0f, 5.5f, 2.1f, 0.12f},  // right
+              {0.373f, 0.667f, -5.0f, 10.0f, 7.2f, 0.7f, 0.03f},  // bottom left
+            };
+            const float t = v / 1000.0f;
+            for (int i = 0; i < 4; i++) {
+              const Leaf& leaf = leaves[i];
+              lv_obj_t* img = lv_obj_get_child((lv_obj_t*) obj, i);
+              float deg = 0.0f;
+              if (t < 1.0f) {
+                float local = (t - leaf.delay) / (1.0f - leaf.delay);
+                local = local < 0.0f ? 0.0f : (local > 1.0f ? 1.0f : local);
+                const float gust = sinf((float) M_PI * local) * (1.0f - local * 0.35f);
+                const float swing = sinf(2.0f * (float) M_PI * leaf.cycles * t + leaf.phase);
+                deg = (leaf.lean + leaf.sway * swing) * gust;
+              }
+              const int32_t px = lroundf(leaf.bx * lv_obj_get_width(img));
+              const int32_t py = lroundf(leaf.by * lv_obj_get_height(img));
+              // Tenths of a degree, as LVGL takes them
+              const int32_t tenths = lroundf(deg * 10.0f);
+          #if LVGL_VERSION_MAJOR >= 9
+              lv_image_set_pivot(img, px, py);
+              lv_image_set_rotation(img, tenths);
+          #else
+              lv_img_set_pivot(img, px, py);
+              lv_img_set_angle(img, (int16_t) tenths);
+          #endif
+            }
+          });
+          lv_anim_set_values(&a, 0, 1000);
+          lv_anim_set_time(&a, 3200);
+          lv_anim_start(&a);
+
   # Hide the Undo, cart, +1 and print buttons when the result's countdown ends.
   # mode: restart so a newer scan's countdown replaces an older one.
   - id: undo_expire
@@ -943,18 +1037,57 @@ lvgl:
                   pad_all: 0
                   scrollable: false
                   widgets:
-                    - label:
-                        id: lbl_brand
-                        text: "Basil"
+                    # The wordmark leads and the leaf follows it, as the app's header draws
+                    # them: bold Roboto, its capitals a little shorter than the leaf. A
+                    # flex row keeps the gap whatever the wordmark measures.
+                    - obj:
                         x: ${brand_x}
                         align: LEFT_MID
-                        text_color: ${color_text}
-                        text_font: ${font_brand}
-                    - image:
-                        id: img_leaf
-                        src: basil_leaf
-                        x: ${leaf_x}
-                        align: LEFT_MID
+                        width: SIZE_CONTENT
+                        height: SIZE_CONTENT
+                        bg_opa: TRANSP
+                        border_width: 0
+                        pad_all: 0
+                        scrollable: false
+                        layout:
+                          type: flex
+                          flex_flow: row
+                          flex_align_cross: center
+                          pad_column: ${brand_gap}
+                        # A swaying leaf reaches past the sprig's box; let it.
+                        overflow_visible: true
+                        widgets:
+                          - label:
+                              id: lbl_brand
+                              text: "Basil"
+                              text_color: ${color_text}
+                              text_font: ${font_brand}
+                          # The sprig as its four leaves, back to front, with
+                          # the bud and stem over where they meet. leaf_gust
+                          # sways the leaves after a successful scan, or a tap,
+                          # as the app's header does. The order is leaf_gust's.
+                          - obj:
+                              id: img_leaf
+                              width: SIZE_CONTENT
+                              height: SIZE_CONTENT
+                              bg_opa: TRANSP
+                              border_width: 0
+                              pad_all: 0
+                              scrollable: false
+                              overflow_visible: true
+                              on_click:
+                                - script.execute: leaf_gust
+                              widgets:
+                                  - image:
+                                      src: leaf_top_left
+                                  - image:
+                                      src: leaf_top
+                                  - image:
+                                      src: leaf_right
+                                  - image:
+                                      src: leaf_bottom_left
+                                  - image:
+                                      src: leaf_core
                     # Top-right slot: Settings while idle, Undo after an
                     # undoable success - never both (refresh_screen decides).
                     # 96x96 targets around 56 px icons.
@@ -1271,16 +1404,30 @@ lvgl:
             pad_all: 0
             scrollable: false
             widgets:
-              - label:
-                  text: "Basil"
+              # The wordmark leads and the leaf follows it, as the app's header draws
+              # them: bold Roboto, its capitals a little shorter than the leaf. A
+              # flex row keeps the gap whatever the wordmark measures.
+              - obj:
                   x: ${brand_x}
                   align: LEFT_MID
-                  text_color: ${color_text}
-                  text_font: ${font_brand}
-              - image:
-                  src: basil_leaf
-                  x: ${leaf_x}
-                  align: LEFT_MID
+                  width: SIZE_CONTENT
+                  height: SIZE_CONTENT
+                  bg_opa: TRANSP
+                  border_width: 0
+                  pad_all: 0
+                  scrollable: false
+                  layout:
+                    type: flex
+                    flex_flow: row
+                    flex_align_cross: center
+                    pad_column: ${brand_gap}
+                  widgets:
+                    - label:
+                        text: "Basil"
+                        text_color: ${color_text}
+                        text_font: ${font_brand}
+                    - image:
+                        src: basil_leaf
               # The page name rides in the banner, opposite the wordmark,
               # so the body below is nothing but content.
               - label:
@@ -1435,16 +1582,30 @@ lvgl:
             pad_all: 0
             scrollable: false
             widgets:
-              - label:
-                  text: "Basil"
+              # The wordmark leads and the leaf follows it, as the app's header draws
+              # them: bold Roboto, its capitals a little shorter than the leaf. A
+              # flex row keeps the gap whatever the wordmark measures.
+              - obj:
                   x: ${brand_x}
                   align: LEFT_MID
-                  text_color: ${color_text}
-                  text_font: ${font_brand}
-              - image:
-                  src: basil_leaf
-                  x: ${leaf_x}
-                  align: LEFT_MID
+                  width: SIZE_CONTENT
+                  height: SIZE_CONTENT
+                  bg_opa: TRANSP
+                  border_width: 0
+                  pad_all: 0
+                  scrollable: false
+                  layout:
+                    type: flex
+                    flex_flow: row
+                    flex_align_cross: center
+                    pad_column: ${brand_gap}
+                  widgets:
+                    - label:
+                        text: "Basil"
+                        text_color: ${color_text}
+                        text_font: ${font_brand}
+                    - image:
+                        src: basil_leaf
               # The page name rides in the banner, opposite the wordmark,
               # so the body below is nothing but content.
               - label:
