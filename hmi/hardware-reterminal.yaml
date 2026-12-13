@@ -57,11 +57,12 @@ substitutions:
   # The logo is scaled from an 804x615 source.
   logo_size: 104x80
 
-  # Header banner: height, and where the wordmark, the leaf and the page name
-  # sit in it.
+  # Header banner: height, where the wordmark starts, the gap between it and
+  # the leaf that follows (8/28 of the leaf, as in the app), and where the page
+  # name sits.
   banner_h: "120"
   brand_x: "36"
-  leaf_x: "186"
+  brand_gap: "23"
   page_title_x: "-36"
 
   # The round header buttons (gear, Recent, undo, cart, +1, print) and the
@@ -140,7 +141,7 @@ substitutions:
   # Font slots. LVGL's built-in montserrat_* come in one weight only, so the
   # bold ones are pulled from Google Fonts in font: below.
   font_title: font_bold_64      # the screen title
-  font_brand: montserrat_48     # "Basil" in the banner
+  font_brand: font_wordmark_98  # "Basil" in the banner
   font_page: montserrat_36      # the page name opposite it
   font_body: montserrat_48      # product name / body text
   font_label: montserrat_36     # section labels, Recent rows, stock numeral
@@ -313,6 +314,18 @@ font:
     size: 48
     bpp: 4
     glyphs: " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"
+  # The wordmark in the banner, as the app sets it: Roboto Bold (Android's
+  # own bold), sized so its capitals (0.72 of the size) stand a little shorter
+  # than the leaf - leaf height / 0.82, as Basil's header does it. Only the
+  # five letters it draws are kept.
+  - file:
+      type: gfonts
+      family: Roboto
+      weight: 700
+    id: font_wordmark_98
+    size: 98
+    bpp: 4
+    glyphs: "Basil"
   #   e8b8 = settings    e166 = undo    e854 = add_shopping_cart
   #   e8b3 = history (Recent)    e8ad = print (label)
   - file: "gfonts://Material+Symbols+Outlined"

@@ -943,18 +943,32 @@ lvgl:
                   pad_all: 0
                   scrollable: false
                   widgets:
-                    - label:
-                        id: lbl_brand
-                        text: "Basil"
+                    # The wordmark leads and the leaf follows it, as the app's header draws
+                    # them: bold Roboto, its capitals a little shorter than the leaf. A
+                    # flex row keeps the gap whatever the wordmark measures.
+                    - obj:
                         x: ${brand_x}
                         align: LEFT_MID
-                        text_color: ${color_text}
-                        text_font: ${font_brand}
-                    - image:
-                        id: img_leaf
-                        src: basil_leaf
-                        x: ${leaf_x}
-                        align: LEFT_MID
+                        width: SIZE_CONTENT
+                        height: SIZE_CONTENT
+                        bg_opa: TRANSP
+                        border_width: 0
+                        pad_all: 0
+                        scrollable: false
+                        layout:
+                          type: flex
+                          flex_flow: row
+                          flex_align_cross: center
+                          pad_column: ${brand_gap}
+                        widgets:
+                          - label:
+                              id: lbl_brand
+                              text: "Basil"
+                              text_color: ${color_text}
+                              text_font: ${font_brand}
+                          - image:
+                              id: img_leaf
+                              src: basil_leaf
                     # Top-right slot: Settings while idle, Undo after an
                     # undoable success - never both (refresh_screen decides).
                     # 96x96 targets around 56 px icons.
@@ -1271,16 +1285,30 @@ lvgl:
             pad_all: 0
             scrollable: false
             widgets:
-              - label:
-                  text: "Basil"
+              # The wordmark leads and the leaf follows it, as the app's header draws
+              # them: bold Roboto, its capitals a little shorter than the leaf. A
+              # flex row keeps the gap whatever the wordmark measures.
+              - obj:
                   x: ${brand_x}
                   align: LEFT_MID
-                  text_color: ${color_text}
-                  text_font: ${font_brand}
-              - image:
-                  src: basil_leaf
-                  x: ${leaf_x}
-                  align: LEFT_MID
+                  width: SIZE_CONTENT
+                  height: SIZE_CONTENT
+                  bg_opa: TRANSP
+                  border_width: 0
+                  pad_all: 0
+                  scrollable: false
+                  layout:
+                    type: flex
+                    flex_flow: row
+                    flex_align_cross: center
+                    pad_column: ${brand_gap}
+                  widgets:
+                    - label:
+                        text: "Basil"
+                        text_color: ${color_text}
+                        text_font: ${font_brand}
+                    - image:
+                        src: basil_leaf
               # The page name rides in the banner, opposite the wordmark,
               # so the body below is nothing but content.
               - label:
@@ -1435,16 +1463,30 @@ lvgl:
             pad_all: 0
             scrollable: false
             widgets:
-              - label:
-                  text: "Basil"
+              # The wordmark leads and the leaf follows it, as the app's header draws
+              # them: bold Roboto, its capitals a little shorter than the leaf. A
+              # flex row keeps the gap whatever the wordmark measures.
+              - obj:
                   x: ${brand_x}
                   align: LEFT_MID
-                  text_color: ${color_text}
-                  text_font: ${font_brand}
-              - image:
-                  src: basil_leaf
-                  x: ${leaf_x}
-                  align: LEFT_MID
+                  width: SIZE_CONTENT
+                  height: SIZE_CONTENT
+                  bg_opa: TRANSP
+                  border_width: 0
+                  pad_all: 0
+                  scrollable: false
+                  layout:
+                    type: flex
+                    flex_flow: row
+                    flex_align_cross: center
+                    pad_column: ${brand_gap}
+                  widgets:
+                    - label:
+                        text: "Basil"
+                        text_color: ${color_text}
+                        text_font: ${font_brand}
+                    - image:
+                        src: basil_leaf
               # The page name rides in the banner, opposite the wordmark,
               # so the body below is nothing but content.
               - label:
